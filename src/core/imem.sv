@@ -2,7 +2,7 @@
  * Copyright (c) 2026 nuslayschips
  * SPDX-License-Identifier: Apache-2.0
  *
- * Latch-based program memory for GF180 1x2 (32x16 = 512 bits).
+ * Latch-based program memory for GF180 1x2 (24x16 = 384 latches).
  * Write address/data are registered on posedge clk (only updated on host_we),
  * and latches open during clk==0 while we_r is high for glitch-free writes
  * with huge hold margin (waddr_r/wdata_r remain static when latch closes).
@@ -14,7 +14,7 @@
 
 module imem #(
     parameter int IMEM_ADDR_W = 5,
-    parameter int IMEM_DEPTH  = 32
+    parameter int IMEM_DEPTH  = 24
 ) (
     input  logic                   clk,
 
@@ -51,15 +51,25 @@ always_ff @(posedge clk) begin
   end
 end
 
-genvar i;
+genvar i, b;
 generate
   for (i = 0; i < IMEM_DEPTH; i = i + 1) begin : gen_word
     assign word_en[i] = (~clk) & we_r & (waddr_r == i[IMEM_ADDR_W-1:0]);
+`ifdef SYNTHESIS
+    for (b = 0; b < WORD_W; b = b + 1) begin : gen_bit
+      gf180mcu_fd_sc_mcu7t5v0__latq_1 u_lat (
+          .E(word_en[i]),
+          .D(wdata_r[b]),
+          .Q(mem_l[i][b])
+      );
+    end
+`else
     always_latch begin
       if (word_en[i]) begin
         mem_l[i] = wdata_r;
       end
     end
+`endif
   end
 endgenerate
 
