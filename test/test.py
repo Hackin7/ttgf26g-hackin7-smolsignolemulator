@@ -140,29 +140,26 @@ async def test_spi_minicore_lane_and_uart_tx(dut):
     dut._log.info(f"Lane sample rx: {[hex(x) for x in rx]}")
     assert rx[3] == 0x0005, f"Expected lane sample 0x0005, got {hex(rx[3])}"
 
-    # 6. Full 16-instruction 8N1 UART TX program on Lane 0 Pin 0 (uio_out[0])
-    #    div_int = 16 clocks per baud bit
+    # 6. 13-instruction 8N1 UART TX program on Lane 0 Pin 0 (uio_out[0])
+    #    Uses only r0..r2, div_int = 16 clocks per baud bit
     bit_clks = 16
     await spi_xfer(dut, [0x0014, bit_clks, 0x0000])
     uart_tx_prog = [
-        0x7011,  # 0:  LI   r0, 0x11    ; r0 = 0x0011
-        0x8001,  # 1:  LIH  r0, 0x01    ; r0 = 0x0111 (hold=1, OE=1, TX=1)
-        0xD000,  # 2:  PUSH f0, r0      ; TX idle high / stop bit
-        0xC108,  # 3:  POP  r1, f2      ; r1 = byte from host H2C FIFO
-        0x1110,  # 4:  SLLI r1, 1       ; bit 0 = start bit (0), bits 8..1 = data
-        0x7209,  # 5:  LI   r2, 9       ; 9 bits (1 start + 8 data)
-        0x030A,  # 6:  MV   r3, r0      ; r3 = 0x0111 (TX=1)
-        0x1103,  # 7:  BTST r1, 0       ; Z = !r1[0]
-        0x920A,  # 8:  BNE  10          ; if bit == 1, keep r3 = 0x0111
-        0x33FE,  # 9:  ANDI r3, 0xFE    ; bit == 0 -> r3 = 0x0110 (TX=0)
-        0xD030,  # 10: PUSH f0, r3      ; emit bit for 1 tick
-        0x1111,  # 11: SRLI r1, 1       ; next bit
-        0x22FF,  # 12: ADDI r2, -1      ; r2--
-        0x6200,  # 13: CMPI r2, 0       ; Z = (r2 == 0)
-        0x9206,  # 14: BNE  6           ; loop while r2 != 0
-        0xA002,  # 15: JMP  2           ; emit stop bit and wait for next byte
+        0x7010,  # 0:  LI   r0, 0x10    ; r0 = 0x0010 (OE=1, TX=0)
+        0x8001,  # 1:  LIH  r0, 0x01    ; r0 = 0x0110 (hold=1, OE=1, TX=0)
+        0xC108,  # 2:  POP  r1, f2      ; r1 = 0x00BB (byte from host H2C FIFO)
+        0x8101,  # 3:  LIH  r1, 0x01    ; r1 = 0x01BB (bit 8 = 1 -> stop bit)
+        0x1110,  # 4:  SLLI r1, 1       ; r1 = {stop=1, byte[7:0], start=0}
+        0x021A,  # 5:  MV   r2, r1      ; r2 = r1
+        0x3201,  # 6:  ANDI r2, 1       ; r2 = current TX bit (0 or 1)
+        0x0203,  # 7:  OR   r2, r0      ; r2 = 0x0110 | bit (hold=1, OE=1, TX=bit)
+        0xD020,  # 8:  PUSH f0, r2      ; emit bit for 1 tick
+        0x1111,  # 9:  SRLI r1, 1       ; next bit
+        0x6100,  # 10: CMPI r1, 0       ; Z = (r1 == 0)
+        0x9205,  # 11: BNE  5           ; loop for all 10 bits (start+8 data+stop)
+        0xA002,  # 12: JMP  2           ; wait for next byte (TX stays HIGH)
     ]
-    assert len(uart_tx_prog) == 16
+    assert len(uart_tx_prog) == 13
     await spi_xfer(dut, [0x0011, 0x0000, len(uart_tx_prog)] + uart_tx_prog)
     await spi_xfer(dut, [0x0020])
     await ClockCycles(dut.clk, 20)

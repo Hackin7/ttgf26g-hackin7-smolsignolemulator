@@ -15,7 +15,8 @@
 module core #(
     parameter bit CORE_ID     = 1'b0,
     parameter int IMEM_ADDR_W = 4,
-    parameter int NUM_GP      = 8
+    parameter int IMEM_DEPTH  = 13,
+    parameter int NUM_GP      = 3
 ) (
     input  logic                   clk,
     input  logic                   rst_n,
@@ -141,7 +142,8 @@ module core #(
                      rx_ctl.host.push, rx_ctl.host.wdata};
 
   imem #(
-      .IMEM_ADDR_W(IMEM_ADDR_W)
+      .IMEM_ADDR_W(IMEM_ADDR_W),
+      .IMEM_DEPTH (IMEM_DEPTH)
   ) u_imem (
       .clk        (clk),
       .fetch_en   (fetch_en),
@@ -154,7 +156,9 @@ module core #(
       .host_rdata (imem_rdata)
   );
 
-  core_fetch u_fetch (
+  core_fetch #(
+      .PC_W(IMEM_ADDR_W)
+  ) u_fetch (
       .clk          (clk),
       .rst_n        (rst_n),
       .run          (run),

@@ -7,7 +7,9 @@
 
 `include "common/defs.svh"
 
-module core_fetch (
+module core_fetch #(
+    parameter int PC_W = 4
+) (
     input  logic   clk,
     input  logic   rst_n,
 
@@ -16,7 +18,7 @@ module core_fetch (
     input  logic   stall,         // stall both stages
 
     output logic   fetch_en,      // F-stage enable
-    output addr_t  fetch_pc_ns,   // next F-stage PC
+    output addr_t  fetch_pc_ns,   // F-stage PC (combinational IMEM address = fetch_pc_r)
     input  word_t  fetch_insn,    // F-stage insn
 
     input  flags_t flags_ns,      // flags after executing E-stage insn
@@ -27,40 +29,44 @@ module core_fetch (
     output addr_t  exec_pc        // E-stage PC (also PC that STATUS reports)
 );
 
+typedef logic [PC_W-1:0] pc_t;
+
 // pre-decode/helper wires
-addr_t  addr9;
-addr_t  seq_pc;
+pc_t    addr_p;
+pc_t    seq_pc;
 logic   is_br;
 logic   is_jmp;
 logic   is_ret;
 logic   br_tk;
 
 // next-state wires
-addr_t  exec_pc_ns;
+pc_t    next_fetch_pc;
+pc_t    exec_pc_ns;
 word_t  exec_insn_ns;
 logic   exec_insn_vld_ns;
 logic   _unused;
 
 // regs
-addr_t  fetch_pc_r;       // F-stage PC
-addr_t  exec_pc_r;        // E-stage PC
+pc_t    fetch_pc_r;       // F-stage PC
+pc_t    exec_pc_r;        // E-stage PC
 word_t  exec_insn_r;      // E-stage insn
 logic   exec_insn_vld_r;  // E-stage insn vld
 
-// output formatting
-assign fetch_en         = run;
-assign exec_insn        = exec_insn_r;
-assign exec_insn_vld    = exec_insn_vld_r;
-assign exec_pc          = exec_pc_r;
+// output formatting (combinational IMEM reads at current fetch_pc_r)
+assign fetch_en      = run;
+assign fetch_pc_ns   = {{(ADDR_W-PC_W){1'b0}}, fetch_pc_r};
+assign exec_insn     = exec_insn_r;
+assign exec_insn_vld = exec_insn_vld_r;
+assign exec_pc       = {{(ADDR_W-PC_W){1'b0}}, exec_pc_r};
 
 // pre-decode
-assign addr9  = fetch_insn[8:0];
-assign seq_pc = fetch_pc_r + 9'd1;
+assign addr_p = fetch_insn[PC_W-1:0];
+assign seq_pc = fetch_pc_r + pc_t'(1);
 assign is_br  = (fetch_insn[15:12] == OP_B);
 assign is_jmp = (fetch_insn[15:12] == OP_J) & ~fetch_insn[10];
 assign is_ret = (fetch_insn[15:12] == OP_J) & fetch_insn[10] & ~fetch_insn[11];
 
-assign _unused = &{1'b0, ra_ns[15:9]};
+assign _unused = &{1'b0, fetch_insn[8:PC_W], ra_ns[15:PC_W]};
 
 // determine fetch cond br outcome using data fwded from exec stage
 always_comb begin
@@ -77,29 +83,29 @@ end
 
 // next fetch PC
 always_comb begin
-  fetch_pc_ns = seq_pc;
-  if      (start)         fetch_pc_ns = '0;
-  else if (~run | stall)  fetch_pc_ns = fetch_pc_r;
-  else if (is_ret)        fetch_pc_ns = ra_ns[8:0];
-  else if (is_jmp)        fetch_pc_ns = addr9;
-  else if (is_br & br_tk) fetch_pc_ns = addr9;
+  next_fetch_pc = seq_pc;
+  if      (start)         next_fetch_pc = '0;
+  else if (~run | stall)  next_fetch_pc = fetch_pc_r;
+  else if (is_ret)        next_fetch_pc = ra_ns[PC_W-1:0];
+  else if (is_jmp)        next_fetch_pc = addr_p;
+  else if (is_br & br_tk) next_fetch_pc = addr_p;
 end
 
 // next exec PC/insn/vld
 always_comb begin
-  exec_pc_ns          = fetch_pc_r;
-  exec_insn_ns        = fetch_insn;
-  exec_insn_vld_ns    = ~start;
+  exec_pc_ns       = fetch_pc_r;
+  exec_insn_ns     = fetch_insn;
+  exec_insn_vld_ns = ~start;
 
   if (~run) begin
-    exec_pc_ns        = exec_pc_r;
-    exec_insn_ns      = exec_insn_r;
-    exec_insn_vld_ns  = '0;
+    exec_pc_ns       = exec_pc_r;
+    exec_insn_ns     = exec_insn_r;
+    exec_insn_vld_ns = '0;
   end
   else if (stall) begin
-    exec_pc_ns        = exec_pc_r;
-    exec_insn_ns      = exec_insn_r;
-    exec_insn_vld_ns  = exec_insn_vld_r;
+    exec_pc_ns       = exec_pc_r;
+    exec_insn_ns     = exec_insn_r;
+    exec_insn_vld_ns = exec_insn_vld_r;
   end
 end
 
@@ -112,7 +118,7 @@ always_ff @(posedge clk or negedge rst_n) begin
     exec_insn_vld_r <= '0;
   end
   else begin
-    fetch_pc_r      <= fetch_pc_ns;
+    fetch_pc_r      <= next_fetch_pc;
     exec_pc_r       <= exec_pc_ns;
     exec_insn_r     <= exec_insn_ns;
     exec_insn_vld_r <= exec_insn_vld_ns;

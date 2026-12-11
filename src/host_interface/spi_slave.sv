@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * SPI mode 0 slave, 16-bit words, MSB first, oversampled in the clk domain.
- * Drop-in replacement for sclk-domain spi_slave + 2x cdc_fifo for 1x2 GF180 area.
+ * Uses a single shared 16-bit full-duplex shift register for 1x2 GF180 area.
  * Preserves the exact 2-word reply latency of the original SPI protocol.
  */
 `default_nettype none
@@ -34,11 +34,11 @@ logic [2:0]  sclk_s_r;
 logic [1:0]  cs_s_r;
 logic [1:0]  mosi_s_r;
 
-// SPI shifter state
+// Shared full-duplex SPI shifter state
 logic [3:0]  bit_cnt_r;
-logic [14:0] shift_r;
+logic [15:0] sh_r;
+logic        miso_r;
 logic [1:0]  wcnt_r;
-logic [15:0] tx_sh_r;
 logic        tx_ready_r;
 
 // 1-word RX and TX holding buffers
@@ -64,7 +64,7 @@ assign word_end  = (bit_cnt_r == 4'd15);
 assign tx_slot   = |wcnt_r;
 assign tx_pop    = cs_active & sclk_fall & (bit_cnt_r == 4'd0) & tx_ready_r;
 
-assign miso      = tx_sh_r[15];
+assign miso      = miso_r;
 assign rx_data   = rx_buf_r;
 assign rx_empty  = ~rx_valid_r;
 assign tx_full   = tx_valid_r;
@@ -75,9 +75,9 @@ always_ff @(posedge clk or negedge rst_n) begin
     cs_s_r     <= 2'b11;
     mosi_s_r   <= 2'b00;
     bit_cnt_r  <= 4'd0;
-    shift_r    <= 15'd0;
+    sh_r       <= 16'd0;
+    miso_r     <= 1'b0;
     wcnt_r     <= 2'd0;
-    tx_sh_r    <= 16'd0;
     tx_ready_r <= 1'b0;
     rx_buf_r   <= 16'd0;
     rx_valid_r <= 1'b0;
@@ -108,17 +108,17 @@ always_ff @(posedge clk or negedge rst_n) begin
 
     if (~cs_active) begin
       bit_cnt_r  <= 4'd0;
-      shift_r    <= 15'd0;
+      sh_r       <= 16'd0;
+      miso_r     <= 1'b0;
       wcnt_r     <= 2'd0;
-      tx_sh_r    <= 16'd0;
       tx_ready_r <= 1'b0;
     end else begin
       if (sclk_rise) begin
         bit_cnt_r <= bit_cnt_r + 4'd1;
-        shift_r   <= {shift_r[13:0], mosi_sync};
+        sh_r      <= {sh_r[14:0], mosi_sync};
         if (word_end) begin
           if (~rx_valid_r | rx_ren) begin
-            rx_buf_r   <= {shift_r, mosi_sync};
+            rx_buf_r   <= {sh_r[14:0], mosi_sync};
             rx_valid_r <= 1'b1;
           end
           if (wcnt_r != 2'd3) begin
@@ -128,10 +128,11 @@ always_ff @(posedge clk or negedge rst_n) begin
         end
       end else if (sclk_fall) begin
         if (bit_cnt_r == 4'd0) begin
-          tx_sh_r    <= tx_ready_r ? tx_buf_r : 16'h0000;
+          sh_r       <= tx_ready_r ? tx_buf_r : 16'h0000;
+          miso_r     <= tx_ready_r ? tx_buf_r[15] : 1'b0;
           tx_ready_r <= 1'b0;
         end else begin
-          tx_sh_r <= {tx_sh_r[14:0], 1'b0};
+          miso_r <= sh_r[15];
         end
       end
     end
