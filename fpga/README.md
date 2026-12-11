@@ -13,6 +13,9 @@ CircuitPython. Ported from the nuslayschips `fpga/greymechaarmy` workflow.
 | `rtl/top.v`, `rtl/dut_adapter.v` | Board wrapper: OSCG clock, SPI, LEDs, J1, RP2350 traces |
 | `rtl/demo_*.v` | Board-only demo image (no chip RTL) |
 | `check_uart_netlist.py` | Rejects a `chip-uart` netlist without a GP15 driver or a GP14 input |
+| `rtl/fpga_stubs.v` | FPGA stand-ins for ASIC-only parts: the `gds_art` macro and the GF180 latch cell |
+| `export_src.py` | Exports another git ref's `src/` read-only for `--src-ref` builds |
+| `check_latch_timing.py` | Timing gate for builds that contain latches (see below) |
 | `rp2350/tt_chip_test.py` | CircuitPython client: protocol helpers and hardware tests |
 | `rp2350/test_*.py` | `--run` scripts |
 | `sim/` | cocotb board simulations that run the real client against the RTL |
@@ -60,6 +63,31 @@ python3 -m unittest discover -s sim -p 'test*client.py'
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
+### Building another branch (`--src-ref`)
+
+`--src-ref <git ref>` (or `make SRC_REF=<ref>`, also in `sim/`) builds that
+ref's `src/` without touching the working tree or switching branches:
+`export_src.py` runs `git archive` into `build/ref-<ref>/src-export/`, takes the
+source list from that ref's `info.yaml`, and records the commit and
+`IMEM_DEPTH`. Builds, simulations and run logs go under `build/ref-<ref>/`,
+`run.json` records `src_ref`/`src_commit`, and the runner sets the client's
+`IMEM_DEPTH` (13 or 16) from the built design. Fetch first so the ref is current.
+
+```powershell
+py -3.11 fpga/run.py --wsl-distro kali-linux --design chip --src-ref origin/devin/1797005522-16w-latch-imem --port COM14 --drive E:/ --run fpga/rp2350/test_production.py
+py -3.11 fpga/run.py --wsl-distro kali-linux --design chip-uart --src-ref origin/devin/1797005522-16w-latch-imem --port COM14 --drive E:/ --run fpga/rp2350/test_uart_framing.py
+```
+
+**Latch IMEM on the ECP5.** Yosys defines `SYNTHESIS`, so the latch IMEM
+instantiates `gf180mcu_fd_sc_mcu7t5v0__latq_1`; `rtl/fpga_stubs.v` models it
+as a transparent latch. The ECP5 build makes each latch a self-looping LUT,
+which nextpnr can't time, so builds with inferred latches (and only those) run
+nextpnr with `--ignore-loops --timing-allow-fail`. `check_latch_timing.py`
+then fails the build unless setup timing passes and every hold report starts
+at a latch output. Those hold reports are false: a latch output only changes
+while it is written (core stopped), mid clock-low phase. The FPGA checks the
+16-word behaviour and the write sequencing, not the GF180 latch circuit.
+
 ## Hardware tests
 
 - `production_test()`: heartbeat; echo patterns; all 13 IMEM words with two
@@ -75,6 +103,10 @@ python3 -m unittest discover -s tests -p 'test_*.py'
   time, at 115200 and 9600 baud. The 13-word receiver (`uart_rx_program`)
   returns each as `(byte << 8) | 0x01`, and the client pops and checks each
   one before sending the next.
+- `uart_rx_framing_test()` (16-word builds): the 16-word receiver
+  (`uart_rx_framed_program`) also samples the stop bit; result bit 1 is the
+  stop level. It checks 264 good bytes, then 0x00 sent at half the baud rate
+  (still low at the stop sample) must be flagged 4 times, then a good byte.
 
 ### The UART receiver
 
@@ -121,3 +153,17 @@ before each pop; pushing to a full FIFO would drop the word.
 | `chip-uart`: UART TX again, then RX at 115200 (half-bit 1 x div 113) and 9600 (half-bit 8 x div 169), 282 bytes each | PASS; measured clock 25.96 MHz (2026-12-12) |
 | Simulations: `demo`, `chip`, `chip-uart` (TX and RX at both rates) | PASS |
 | Client unit tests (10), runner unit tests (23), `test/` cocotb | PASS |
+
+### 16x16 latch IMEM, 3 registers (2026-12-12)
+
+`origin/devin/1797005522-16w-latch-imem` at `9552f8b533`, via `--src-ref`.
+
+| Check | Result |
+|---|---|
+| `chip`: `production_test` (all 16 words), `lane_test` | PASS |
+| `chip-uart`: UART TX and RX at 115200 and 9600, 282 bytes each | PASS; clock 25.93 MHz |
+| `chip-uart`: 16-word framed UART RX at 115200 and 9600, 264 good bytes, 4 framing errors flagged, recovery | PASS |
+| Timing (latch gate) | setup PASS: `chip` 64.27 MHz, `chip-uart` 66.96 MHz; 36 hold reports, all from latch outputs |
+| Simulations: `chip`, `chip-uart` (TX, RX, framed RX) | PASS |
+| `main` regression after the runner change: `chip` on hardware, `chip`/`chip-uart` sims | PASS |
+| Client unit tests (11), runner unit tests (26) | PASS |

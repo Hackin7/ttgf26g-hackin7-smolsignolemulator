@@ -182,7 +182,7 @@ def test():
     return True
 
 
-IMEM_DEPTH = 13      # 13x16 DFF program memory
+IMEM_DEPTH = 13      # program words: 13 (DFF IMEM) or 16 (latch IMEM); run.py sets it
 FIFO_DEPTH = 1       # host FIFOs and lane FIFOs hold one word
 DIV_MAX = 256        # 8-bit lane divider; 0 encodes 256 clocks/tick
 HOLD_MAX = 31        # lane command hold field
@@ -224,7 +224,7 @@ class Production:
     def _range(address, count):
         if (not isinstance(address, int) or not isinstance(count, int)
                 or count < 1 or address < 0 or address + count > IMEM_DEPTH):
-            raise ValueError("Burst exceeds the 13-word program memory")
+            raise ValueError("Burst exceeds the %d-word program memory" % IMEM_DEPTH)
 
     def write_program(self, words, address=0):
         """Write while the core is stopped; the IMEM has one shared read port."""
@@ -363,6 +363,92 @@ def uart_rx_timing(clock_hz, baud):
     return best[1], best[2]
 
 
+def uart_rx_framed_program(half=1):
+    """16-word 8N1 receiver with a stop-bit check (needs a 16-word IMEM).
+
+    Like uart_rx_program, then samples the middle of the stop bit with a
+    1-clock command, so the next start-edge wait is armed in time for
+    back-to-back bytes. The host gets (byte << 8) | 0x01 | pins: bit 1 is the
+    stop level, 1 = good frame, 0 = framing error. START clears r0, so the
+    commands' low byte (no outputs) needs no LI.
+    """
+    if not isinstance(half, int) or not 1 <= half <= RX_HALF_MAX:
+        raise ValueError("half must be 1..10")
+    return [
+        0x802D,                    # 0  LIH   r0, 0x2D     ; wait: falling edge on P1
+        0xD000,                    # 1  PUSH  f0, r0
+        0x8000 | (3 * half),       # 2  LIH   r0, 3*half   ; delay 1.5 bits
+        0xD000,                    # 3  PUSH  f0, r0
+        0x8040 | (2 * half),       # 4  LIH   r0, 0x40|2*half ; sample, hold 1 bit
+        0x8101,                    # 5  LIH   r1, 0x01     ; sentinel at bit 8
+        0xD000,                    # 6  PUSH  f0, r0       ; loop: one sample
+        0xC113,                    # 7  POPSR r1, f0, 1
+        0x1103,                    # 8  BTST  r1, 0
+        0x9006,                    # 9  BEQ   6
+        0x8040,                    # 10 LIH   r0, 0x40     ; stop sample, 1 clock
+        0xD000,                    # 11 PUSH  f0, r0
+        0xC200,                    # 12 POP   r2, f0       ; pins mid-stop
+        0x0213,                    # 13 OR    r2, r1       ; r1 keeps its 0x01 low byte
+        0xD028,                    # 14 PUSH  f2, r2
+        0xA000,                    # 15 JMP   0
+    ]
+
+
+def bitrev8(value):
+    """Reverse 8 bits, so LSB-first shifting puts the MSB on the wire first."""
+    return int("{:08b}".format(value & 0xFF)[::-1], 2)
+
+
+def spi_write_program(hold=1):
+    """13-word SPI controller, write-only, mode 0, MSB first.
+
+    Pins: P0 MOSI, P1 SCK, P2 CS (held low). Each phase lasts `hold` ticks.
+    The host pushes bitrev8(byte) | 0x100; the sentinel ends the byte.
+    """
+    if not isinstance(hold, int) or not 0 <= hold <= HOLD_MAX:
+        raise ValueError("hold must be 0..31")
+    return [
+        0x7070,          # 0  LI   r0, 0x70     ; OE P0..P2, CS low
+        0x8000 | hold,   # 1  LIH  r0, hold
+        0xC108,          # 2  POP  r1, f2
+        0x021A,          # 3  MV   r2, r1       ; bit:
+        0x3201,          # 4  ANDI r2, 1
+        0x0203,          # 5  OR   r2, r0       ; SCK low, MOSI = bit
+        0xD020,          # 6  PUSH f0, r2
+        0x4202,          # 7  ORI  r2, 2        ; SCK high: peer samples
+        0xD020,          # 8  PUSH f0, r2
+        0x1111,          # 9  SRLI r1, 1
+        0x6101,          # 10 CMPI r1, 1        ; only the sentinel left?
+        0x9203,          # 11 BNE  3
+        0xA002,          # 12 JMP  2
+    ]
+
+
+def spi_read_program(hold=1):
+    """12-word SPI controller, read-only, mode 0, MSB first.
+
+    Pins: P0 MISO (input), P1 SCK, P2 CS (held low). Each phase lasts `hold`
+    ticks; MISO is sampled 1 clock after SCK rises. The host pushes 0x0001
+    (the sentinel) per byte and gets back 0x100 | byte.
+    """
+    if not isinstance(hold, int) or not 1 <= hold <= HOLD_MAX:
+        raise ValueError("hold must be 1..31")
+    return [
+        0x7060,                  # 0  LI    r0, 0x60   ; SCK low, CS low
+        0x8000 | hold,           # 1  LIH   r0, hold
+        0x7262,                  # 2  LI    r2, 0x62   ; SCK high, CS low
+        0x8240 | hold,           # 3  LIH   r2, 0x40|hold ; + sample 1 clock in
+        0xC108,                  # 4  POP   r1, f2     ; request = sentinel 0x0001
+        0xD000,                  # 5  PUSH  f0, r0     ; bit: SCK low
+        0xD020,                  # 6  PUSH  f0, r2     ;      SCK high + sample
+        0xC102,                  # 7  POPSL r1, f0, 0  ; MISO on P0
+        0x1183,                  # 8  BTST  r1, 8
+        0x9005,                  # 9  BEQ   5
+        0xD018,                  # 10 PUSH  f2, r1     ; 0x100 | byte
+        0xA004,                  # 11 JMP   4
+    ]
+
+
 def production_test():
     """Destructive smoke test of SPI, IMEM, host FIFOs and the mini-core."""
     device = Production()
@@ -376,8 +462,8 @@ def production_test():
             words = [((seed * (i + 7)) ^ (i << 12)) & 0xFFFF for i in range(IMEM_DEPTH)]
             device.write_program(words)
             assert device.read_program(IMEM_DEPTH) == words, "IMEM mismatch"
-        device.write_program([0xBEEF, 0x0F0F], address=11)
-        assert device.read_program(2, address=11) == [0xBEEF, 0x0F0F], "IMEM offset mismatch"
+        device.write_program([0xBEEF, 0x0F0F], address=IMEM_DEPTH - 2)
+        assert device.read_program(2, address=IMEM_DEPTH - 2) == [0xBEEF, 0x0F0F], "IMEM offset mismatch"
 
         device.write_program(ALU_PROGRAM)
         assert device.read_program(len(ALU_PROGRAM)) == ALU_PROGRAM, "ALU program mismatch"
@@ -391,7 +477,7 @@ def production_test():
         assert device.free() == 0, "Pushed word not queued"
         device.flush()
         assert device.free() == 1, "Input FIFO did not flush"
-        print("PASS: heartbeat, echo, 13-word IMEM, ALU round trip, FIFO flush")
+        print("PASS: heartbeat, echo, %d-word IMEM, ALU round trip, FIFO flush" % IMEM_DEPTH)
         return True
     finally:
         reset()
@@ -563,6 +649,221 @@ def uart_rx_test(bauds=(115200, 9600), frequency=None):
         try:
             if uart is not None:
                 uart.deinit()
+        finally:
+            reset()
+
+
+def uart_rx_framing_test(bauds=(115200, 9600), frequency=None):
+    """16-word receiver with framing check (16-word IMEM, chip-uart image).
+
+    Checks every byte value with a good stop bit, then forces framing errors:
+    0x00 sent at half the baud rate holds the line low through the stop-bit
+    sample. Resets and releases the UART on every exit.
+    """
+    import board
+    import busio
+    if IMEM_DEPTH < 16:
+        raise RuntimeError("uart_rx_framing_test needs a 16-word IMEM build")
+    device = Production()
+    uart = None
+    reset()
+    try:
+        assert device.heartbeat() == 0xFFFF, "Heartbeat mismatch"
+        if frequency is None:
+            frequency = _measure_fpga_clock(device)
+        payload = bytes(range(256)) + b"framed\r\n"
+        for baud in bauds:
+            reset()
+            half, divider = uart_rx_timing(frequency, baud)
+            program = uart_rx_framed_program(half)
+            device.write_program(program)
+            assert device.read_program(len(program)) == program, "Framed RX program mismatch"
+            device.set_divider(divider)
+            uart = busio.UART(tx=board.GP14, baudrate=baud, bits=8, parity=None, stop=1)
+            time.sleep(0.002)
+            device.start()
+            for index, value in enumerate(payload):
+                assert uart.write(bytes((value,))) == 1, "Short UART write"
+                word = device.pop(1)[0]
+                assert word >> 8 == value, "Framed RX %d mismatch at %d: %02x != %02x" % (
+                    baud, index, word >> 8, value)
+                assert word & 0x03 == 0x03, "False framing error %04x at %d" % (word, index)
+            uart.deinit()
+            # A break-like frame: 0x00 at half rate is still low at the stop sample.
+            uart = busio.UART(tx=board.GP14, baudrate=baud // 2, bits=8, parity=None, stop=1)
+            time.sleep(0.002)
+            for _ in range(4):
+                assert uart.write(b"\x00") == 1, "Short UART write"
+                word = device.pop(1)[0]
+                assert word >> 8 == 0 and word & 0x02 == 0, "Framing error not flagged: %04x" % word
+                time.sleep(0.005)
+            uart.deinit()
+            uart = busio.UART(tx=board.GP14, baudrate=baud, bits=8, parity=None, stop=1)
+            time.sleep(0.002)
+            assert uart.write(b"\x5a") == 1, "Short UART write"
+            word = device.pop(1)[0]
+            assert word >> 8 == 0x5A and word & 0x03 == 0x03, "No recovery after framing errors: %04x" % word
+            time.sleep(0.01)
+            assert device.free(output=True) == 1, "Unexpected extra framed RX data"
+            print("PASS: framed UART RX %d baud (half-bit %d x div %d), %d bytes, "
+                  "4 framing errors flagged, recovered" % (baud, half, divider, len(payload)))
+            uart.deinit()
+            uart = None
+        return True
+    finally:
+        try:
+            if uart is not None:
+                uart.deinit()
+        finally:
+            reset()
+
+
+BUS_PINS = ("GP2", "GP3", "GP4", "GP5")   # chip-bus image: lane P0..P3
+
+
+def bus_wiring_test():
+    """chip-bus image: check lane P0..P3 <-> RP2350 GP2..GP5 in both directions."""
+    import board
+    import digitalio
+    device = Production()
+    pins = []
+    reset()
+    try:
+        for name in BUS_PINS:
+            pin = digitalio.DigitalInOut(getattr(board, name))
+            pin.switch_to_input()
+            pins.append(pin)
+        device.write_program(LANE_PROGRAM)
+        device.set_divider(4)
+        device.start()
+        for pattern in (0x0, 0xF, 0x5, 0xA, 0x1, 0x2, 0x4, 0x8):
+            # Lane drives all four pins and holds them; the RP2350 reads them.
+            device.push([0xC1F0 | pattern])
+            assert device.pop(1)[0] == pattern, "Lane readback %x" % pattern
+            seen = sum(int(pin.value) << i for i, pin in enumerate(pins))
+            assert seen == pattern, "RP2350 saw %x for lane pattern %x" % (seen, pattern)
+        for pattern in (0x0, 0xF, 0x5, 0xA, 0x1, 0x2, 0x4, 0x8):
+            # Lane releases its pins and samples; the RP2350 drives them.
+            for i, pin in enumerate(pins):
+                pin.switch_to_output(value=bool(pattern >> i & 1))
+            device.push([0xC100])
+            got = device.pop(1)[0]
+            assert got == pattern, "Lane saw %x for RP2350 pattern %x" % (got, pattern)
+        device.stop()
+        print("PASS: lane P0..P3 <-> RP2350 GP2..GP5 wiring, both directions")
+        return True
+    finally:
+        try:
+            for pin in pins:
+                pin.deinit()
+        finally:
+            reset()
+
+
+def _pio(source, **kwargs):
+    import adafruit_pioasm
+    import rp2pio
+    program = adafruit_pioasm.Program(source)
+    options = dict(program.pio_kwargs)
+    options.update(kwargs)
+    return rp2pio.StateMachine(program.assembled, frequency=0, **options)
+
+
+def _pio_read_exact(sm, count, timeout=1.0):
+    result = bytearray()
+    buffer = bytearray(1)
+    deadline = time.monotonic() + timeout
+    while len(result) < count:
+        if sm.in_waiting:
+            sm.readinto(buffer)
+            result.extend(buffer)
+        elif time.monotonic() >= deadline:
+            raise RuntimeError("PIO timeout: got %d of %d bytes" % (len(result), count))
+    return bytes(result)
+
+
+def spi_write_test(holds=(1, 4)):
+    """chip-bus: 13-word SPI write; an RP2350 PIO samples MOSI (GP2) on SCK (GP3) rising."""
+    import board
+    device = Production()
+    sm = None
+    payload = bytes(range(256)) + b"smolsignol SPI write"
+    reset()
+    try:
+        for hold in holds:
+            reset()
+            program = spi_write_program(hold)
+            device.write_program(program)
+            assert device.read_program(len(program)) == program, "SPI write program mismatch"
+            device.set_divider(4)
+            sm = _pio("wait 0 gpio 3\nwait 1 gpio 3\nin pins, 1\n",
+                      first_in_pin=board.GP2, in_pin_count=3,
+                      pull_in_pin_down=0b010, pull_in_pin_up=0b100,
+                      auto_push=True, push_threshold=8, in_shift_right=False)
+            sm.clear_rxfifo()
+            device.start()
+            for offset in range(0, len(payload), 4):
+                block = payload[offset:offset + 4]
+                device.push([bitrev8(b) | 0x100 for b in block])
+                got = _pio_read_exact(sm, len(block))
+                assert got == block, "SPI write hold %d mismatch at %d: %r != %r" % (hold, offset, got, block)
+            time.sleep(0.005)
+            assert not sm.in_waiting, "Unexpected extra SPI bits"
+            device.stop()
+            sm.deinit()
+            sm = None
+            print("PASS: SPI write, hold %d x div 4, %d bytes, all 256 values" % (hold, len(payload)))
+        return True
+    finally:
+        try:
+            if sm is not None:
+                sm.deinit()
+        finally:
+            reset()
+
+
+def spi_read_test(holds=(1, 4)):
+    """chip-bus: 12-word SPI read; an RP2350 PIO drives MISO (GP2) as an SPI target."""
+    import board
+    device = Production()
+    sm = None
+    payload = bytes(range(256)) + b"smolsignol SPI read"
+    reset()
+    try:
+        for hold in holds:
+            reset()
+            program = spi_read_program(hold)
+            device.write_program(program)
+            assert device.read_program(len(program)) == program, "SPI read program mismatch"
+            device.set_divider(4)
+            # First bit when CS (GP4) falls, then the next bit after each SCK (GP3) fall.
+            sm = _pio("wait 0 gpio 4\nout pins, 1\n.wrap_target\nwait 1 gpio 3\n"
+                      "wait 0 gpio 3\nout pins, 1\n.wrap\n",
+                      first_out_pin=board.GP2, out_pin_count=1, initial_out_pin_direction=1,
+                      first_in_pin=board.GP3, in_pin_count=2,
+                      pull_in_pin_down=0b01, pull_in_pin_up=0b10,
+                      auto_pull=True, pull_threshold=8, out_shift_right=False)
+            # DMA feeds the target as the core clocks bytes out (a blocking
+            # write would wait forever: nothing clocks until the core runs).
+            sm.background_write(once=payload)
+            device.start()
+            got = bytearray()
+            for _ in payload:
+                device.push([0x0001])
+                word = device.pop(1)[0]
+                assert word >> 8 == 1, "Bad SPI read sentinel %04x" % word
+                got.append(word & 0xFF)
+            assert bytes(got) == payload, "SPI read hold %d mismatch at %d" % (
+                hold, next(i for i, (a, b) in enumerate(zip(got, payload)) if a != b))
+            device.stop()
+            sm.deinit()
+            sm = None
+            print("PASS: SPI read, hold %d x div 4, %d bytes, all 256 values" % (hold, len(payload)))
+        return True
+    finally:
+        try:
+            if sm is not None:
+                sm.deinit()
         finally:
             reset()
 

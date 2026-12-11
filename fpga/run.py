@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -90,8 +91,26 @@ def sha256(path):
     return result.hexdigest()
 
 
+def variant_directory(args):
+    """build/ for the working tree, or build/ref-<ref>/ for --src-ref."""
+    if getattr(args, "src_ref", None):
+        return FPGA / "build" / ("ref-" + args.src_ref.replace("/", "-"))
+    return FPGA / "build"
+
+
+def imem_depth(args):
+    """Program words of the built design, from its project.v."""
+    if getattr(args, "src_ref", None):
+        return int((variant_directory(args) / "src-export" / "imem_depth").read_text().strip())
+    text = (FPGA.parent / "src" / "project.v").read_text(encoding="utf-8")
+    match = re.search(r"localparam\s+IMEM_DEPTH\s*=\s*(\d+)", text)
+    if not match:
+        raise RunnerError("src/project.v has no IMEM_DEPTH localparam")
+    return int(match.group(1))
+
+
 def build_directory(args):
-    directory = FPGA / "build" / args.design
+    directory = variant_directory(args) / args.design
     if args.osc_div != 12:
         directory /= "osc-" + str(args.osc_div)
     if args.pnr_seed != 1:
@@ -115,9 +134,15 @@ def build_command(args, windows=None):
         if any(char.isspace() for char in sources):
             raise RunnerError("Yosys read -F requires a manifest path without spaces")
     options = ["DESIGN=" + args.design, "CHIP_TOP=" + args.chip_top,
-               "CHIP_SOURCES=" + sources, "OSC_DIV=" + str(args.osc_div),
+               "OSC_DIV=" + str(args.osc_div),
                "PNR_SEED=" + str(args.pnr_seed),
                "ALLOW_TIMING_FAIL=" + str(int(args.allow_timing_fail))]
+    # Pass a manifest only when asked: a command-line CHIP_SOURCES would
+    # override the manifest exported for --src-ref.
+    if args.chip_sources:
+        options.append("CHIP_SOURCES=" + sources)
+    if getattr(args, "src_ref", None):
+        options.append("SRC_REF=" + args.src_ref)
     if windows:
         wsl = ["wsl"] + (["-d", args.wsl_distro] if args.wsl_distro else [])
         # shlex.join quotes every user argument before passing it to the Linux shell.
@@ -317,13 +342,13 @@ class Keyboard:
             termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
 
 
-def interactive(repl, log, clock_hz=310_000_000 / 12):
+def interactive(repl, log, clock_hz=310_000_000 / 12, depth=None):
     log.event("Interactive REPL: chip is ready. Ctrl-C interrupts Python; Ctrl-] exits.")
     repl.friendly()
     repl.until(b">>> ", 5, display=True)
     # CircuitPython reinitializes the interpreter on this transition. The FPGA
     # image persists, but Python modules and pin handles must be reclaimed.
-    repl.send(("import supervisor; supervisor.runtime.autoreload = False; import tt_chip_test as chip; chip.init(); chip.FPGA_CLOCK_HZ = " + repr(clock_hz) + "\r").encode("utf-8"))
+    repl.send(("import supervisor; supervisor.runtime.autoreload = False; import tt_chip_test as chip; chip.init(); chip.FPGA_CLOCK_HZ = " + repr(clock_hz) + ("; chip.IMEM_DEPTH = " + repr(depth) if depth else "") + "\r").encode("utf-8"))
     response = repl.until(b">>> ", 5, display=True)
     if b"Traceback" in response:
         raise RunnerError("Could not bind chip in the friendly REPL")
@@ -350,12 +375,13 @@ def interactive(repl, log, clock_hz=310_000_000 / 12):
 
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--design", choices=("demo", "chip", "chip-uart"), default="demo")
+    parser.add_argument("--design", choices=("demo", "chip", "chip-uart", "chip-bus"), default="demo")
     parser.add_argument("--osc-div", type=int, default=12, help="OSCG divider 2..128; nominal clock = 310 MHz / divider")
     parser.add_argument("--pnr-seed", type=int, default=1, help="Positive place-and-route seed")
     parser.add_argument("--allow-timing-fail", action="store_true", help="Experimental hardware test even if routed timing fails")
     parser.add_argument("--chip-top", default="tt_um_hackin7_smolsignolemulator")
     parser.add_argument("--chip-sources", help="Manifest path relative to the host working directory")
+    parser.add_argument("--src-ref", help="Build src/ from this git ref (exported read-only), e.g. origin/devin/1797005522-16w-latch-imem")
     parser.add_argument("--wsl-distro", help="Windows build distro; defaults to WSL's default")
     parser.add_argument("--port", help="USB console, e.g. COM5 or /dev/ttyACM0")
     parser.add_argument("--drive", type=Path, help="Mounted CIRCUITPY root, e.g. D:/")
@@ -363,8 +389,8 @@ def arguments(argv=None):
     parser.add_argument("--run", type=Path, help="Custom CircuitPython test; initialized chip is in scope")
     parser.add_argument("--repl", action="store_true", help="Enter interactive REPL; chip mode needs no test file")
     args = parser.parse_args(argv)
-    if args.design in ("chip", "chip-uart") and args.run is None and not args.repl:
-        parser.error("--design chip/chip-uart requires --run or --repl; there is no default chip test")
+    if args.design in ("chip", "chip-uart", "chip-bus") and args.run is None and not args.repl:
+        parser.error("--design chip/chip-uart/chip-bus requires --run or --repl; there is no default chip test")
     if not 2 <= args.osc_div <= 128:
         parser.error("--osc-div must be 2..128")
     if not 1 <= args.pnr_seed <= 2147483647:
@@ -373,6 +399,13 @@ def arguments(argv=None):
         parser.error("--timeout must be finite and positive")
     if args.run is not None and not args.run.is_file():
         parser.error("--run file does not exist")
+    if args.src_ref is not None and (not args.src_ref or args.src_ref.startswith("-")
+                                     or any(c.isspace() for c in args.src_ref)):
+        parser.error("--src-ref must be a git ref without spaces")
+    if args.src_ref and args.design == "demo":
+        parser.error("--src-ref applies to chip designs only")
+    if args.src_ref and args.chip_sources:
+        parser.error("--src-ref and --chip-sources are mutually exclusive")
     if args.chip_sources and not Path(args.chip_sources).is_file():
         parser.error("--chip-sources manifest does not exist")
     if args.repl and not sys.stdin.isatty():
@@ -401,6 +434,11 @@ def run(args):
         bitstream = build(args, log)
         metadata.update(bitstream=str(bitstream), bitstream_sha256=sha256(bitstream),
                         client_sha256=sha256(CLIENT))
+        depth = imem_depth(args) if args.design != "demo" else None
+        metadata["imem_depth"] = depth
+        if getattr(args, "src_ref", None):
+            metadata["src_ref"] = args.src_ref
+            metadata["src_commit"] = (variant_directory(args) / "src-export" / "commit").read_text().strip()
         metadata["stage"] = "discover"
         import serial
         port = args.port or find_port()
@@ -427,7 +465,8 @@ def run(args):
         metadata["stage"] = "program"
         repl.checked("import tt_chip_test as chip\nchip.load(" +
                      repr("/" + bitstream.name) + ")\nchip.FPGA_CLOCK_HZ = "
-                     + repr(310_000_000 / args.osc_div), args.timeout)
+                     + repr(310_000_000 / args.osc_div)
+                     + ("\nchip.IMEM_DEPTH = " + repr(depth) if depth else ""), args.timeout)
         exit_code = 0
         if custom is not None:
             metadata["stage"] = "test"
@@ -439,7 +478,7 @@ def run(args):
             log.event("TEST SKIPPED: chip mode without --run; opening REPL")
         if args.repl:
             metadata["stage"] = "interactive"
-            interactive(repl, log, 310_000_000 / args.osc_div)
+            interactive(repl, log, 310_000_000 / args.osc_div, depth)
         metadata["stage"] = "cleanup"
     except (Exception, KeyboardInterrupt) as error:
         metadata["error"] = str(error) or type(error).__name__

@@ -107,6 +107,8 @@ class RunnerTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.fpga = self.root / "fpga"
         self.fpga.mkdir()
+        (self.root / "src").mkdir()
+        (self.root / "src" / "project.v").write_text("  localparam IMEM_DEPTH       = 13;\n")
         self.drive = self.root / "CIRCUITPY"
         self.drive.mkdir()
         (self.drive / "boot_out.txt").write_text("Adafruit CircuitPython 9.2.8")
@@ -233,6 +235,45 @@ class RunnerTests(unittest.TestCase):
         # The runner, Makefile and client share the flattened fpga/ directory.
         self.assertTrue((runner.ROOT / "Makefile").is_file())
         self.assertTrue((runner.ROOT / "rp2350" / "tt_chip_test.py").is_file())
+
+    def test_chip_runs_set_client_imem_depth_from_project(self):
+        args = self.args()
+        args.design = "chip"
+        args.run = self.root / "custom.py"
+        args.run.write_text("print('x')")
+        status, console = self.exercise(args=args)
+        self.assertEqual(status, 0)
+        self.assertIn("chip.IMEM_DEPTH = 13", console.commands[1])
+        self.assertEqual(self.metadata("chip")["imem_depth"], 13)
+
+    def test_src_ref_builds_isolated_variant_and_records_commit(self):
+        ref = "origin/devin/1797005522-16w-latch-imem"
+        args = runner.arguments(["--design", "chip-uart", "--src-ref", ref, "--run", str(self.client),
+                                 "--port", "COM5", "--drive", str(self.drive)])
+        command = runner.build_command(args, windows=False)
+        self.assertIn("SRC_REF=" + ref, command)
+        # A command-line manifest would override the exported ref sources.
+        self.assertFalse(any(option.startswith("CHIP_SOURCES=") for option in command))
+        variant = self.fpga / "build" / "ref-origin-devin-1797005522-16w-latch-imem"
+        self.assertEqual(runner.build_directory(args), variant / "chip-uart")
+        (variant / "src-export").mkdir(parents=True)
+        (variant / "src-export" / "imem_depth").write_text("16\n")
+        (variant / "src-export" / "commit").write_text("9552f8b0\n")
+        status, console = self.exercise(args=args)
+        self.assertEqual(status, 0)
+        self.assertIn("chip.IMEM_DEPTH = 16", console.commands[1])
+        metadata = json.loads(next((variant / "chip-uart" / "runs").glob("*/run.json")).read_text())
+        self.assertEqual((metadata["src_ref"], metadata["src_commit"], metadata["imem_depth"]),
+                         (ref, "9552f8b0", 16))
+
+    def test_src_ref_rejects_bad_combinations(self):
+        for options in (["--src-ref", "x"], ["--design", "chip", "--repl", "--src-ref", "-x"],
+                        ["--design", "chip", "--repl", "--src-ref", "a b"],
+                        ["--design", "chip", "--repl", "--src-ref", "main",
+                         "--chip-sources", str(self.client)]):
+            with contextlib.redirect_stderr(io.StringIO()), \
+                 patch.object(sys.stdin, "isatty", return_value=True), self.assertRaises(SystemExit):
+                runner.arguments(options)
 
     def test_drive_and_port_discovery_reject_ambiguity(self):
         with patch.object(runner, "drive_candidates", return_value=[self.drive]):

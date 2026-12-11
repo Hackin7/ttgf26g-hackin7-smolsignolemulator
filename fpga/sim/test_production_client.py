@@ -150,6 +150,24 @@ class ProductionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.uart_rx_program(half)
 
+    def test_uart_rx_framed_program_needs_16_words(self):
+        program = client.uart_rx_framed_program(6)
+        self.assertEqual(len(program), 16)
+        self.assertEqual(program[0], 0x802D)   # no LI r0,0: START clears registers
+        self.assertEqual(program[2], 0x8012)   # 1.5-bit delay
+        self.assertEqual(program[4], 0x804C)   # one-bit sample commands
+        self.assertEqual(program[9], 0x9006)   # BEQ back to the sample loop
+        self.assertEqual(program[10], 0x8040)  # 1-clock stop-bit sample
+        self.assertEqual(program[15], 0xA000)
+        with self.assertRaises(ValueError):
+            client.Production(lambda p: bytes(len(p))).write_program(program)  # 13-word IMEM
+        saved = client.IMEM_DEPTH
+        try:
+            client.IMEM_DEPTH = 16
+            client.Production(lambda p: bytes(len(p))).write_program(program)
+        finally:
+            client.IMEM_DEPTH = saved
+
     def test_uart_rx_timing_at_nominal_clock(self):
         clock = 310e6 / 12
         self.assertEqual(client.uart_rx_timing(clock, 115200), (1, 112))

@@ -85,3 +85,38 @@ async def uart_rx_from_rp2350_gp14(tb):
         tb._log.info("UART RX %d baud (half %d x div %d): %s", baud, half, divider,
                      bytes(w >> 8 for w in words).hex())
     await bridge(client.reset)()
+
+
+@cocotb.test()
+async def uart_rx_framing_check_16_words(tb):
+    """16-word receiver: good frames, a forced framing error, then recovery."""
+    client = load_client(tb)
+    if client.IMEM_DEPTH < 16:
+        tb._log.info("Skipped: needs a 16-word IMEM (simulating %d)", client.IMEM_DEPTH)
+        return
+    tb.rp_uart_tx.value = 1
+    await initialize(tb)
+    device = client.Production()
+    for baud in (115200, 9600):
+        await bridge(client.reset)()
+        half, divider = client.uart_rx_timing(CLOCK_HZ, baud)
+        program = client.uart_rx_framed_program(half)
+        assert len(program) == 16
+        await bridge(device.write_program)(program)
+        assert await bridge(device.read_program)(16) == program
+        await bridge(device.set_divider)(divider)
+        await bridge(device.start)()
+        bit_ns = 1e9 / baud
+        for value in (0x00, 0xFF, 0xA5):
+            await send(tb, value, bit_ns)
+            word = (await bridge(device.pop)(1))[0]
+            assert word >> 8 == value and word & 0x03 == 0x03, hex(word)
+        # 0x00 at half rate: still low at the stop-bit sample -> framing error.
+        await send(tb, 0x00, 2 * bit_ns)
+        word = (await bridge(device.pop)(1))[0]
+        assert word >> 8 == 0 and word & 0x02 == 0, "Framing error not flagged: %s" % hex(word)
+        await send(tb, 0x5A, bit_ns)
+        word = (await bridge(device.pop)(1))[0]
+        assert word >> 8 == 0x5A and word & 0x03 == 0x03, "No recovery: %s" % hex(word)
+        tb._log.info("Framed UART RX %d baud: good frames, framing error flagged, recovered", baud)
+    await bridge(client.reset)()

@@ -55,6 +55,8 @@ def load_client(tb):
     client.transfer, client.reset = exchange, reset
     client.time = SimpleNamespace(monotonic=lambda: get_sim_time(unit="sec"), sleep=sleep)
     client.FPGA_CLOCK_HZ = CLOCK_HZ
+    # Program-memory size of the simulated design (13, or 16 for latch IMEM).
+    client.IMEM_DEPTH = int(os.environ.get("IMEM_DEPTH", client.IMEM_DEPTH))
     return client
 
 

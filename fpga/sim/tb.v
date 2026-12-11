@@ -30,6 +30,18 @@ module tb;
     assign host_aux[1] = rp_uart_tx;
 `endif
     tri [5:0] shared_io;
+`ifdef BUS_RP2350
+    // RP2350 GP2..GP5 on the display bus (shared_io[3:0] = lane P0..P3).
+    // As in the hardware tests: pull-down on GP3 (SCK), pull-up on GP4 (CS).
+    reg [3:0] rp_oe = 0, rp_out = 0;
+    genvar b;
+    generate for (b = 0; b < 4; b = b + 1) begin: rp_bus
+        assign shared_io[b] = rp_oe[b] ? rp_out[b] : 1'bz;
+    end endgenerate
+    pulldown(shared_io[1]);
+    pullup(shared_io[2]);
+    wire [3:0] rp_bus_in = shared_io[3:0];
+`endif
     tri [3:0] flash_dq;
     wire flash_cs_n;
     reg [4:0] btn = 5'b11111;

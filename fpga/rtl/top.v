@@ -49,6 +49,17 @@ module top (
     // GP14 is an input: leave it undriven, rather than assigning constant Z
     // (which Yosys can propagate into the lane input before IO inference).
     assign host_aux[0] = 1'bz;
+`elsif BUS_RP2350
+    // Test image only: lane 0 P0..P3 <-> the display bus, which the RP2350
+    // also reaches: P0 = SCLK/GP2 (C14), P1 = MOSI/GP3 (C13), P2 = DC/GP4
+    // (E14), P3 = CS/GP5 (D14). Bidirectional, so the RP2350 can be either
+    // peer (PIO SPI, I2C, UART, pulses). Display reset GP6 stays released.
+    assign lane_in = {pmod_j1[7:4], oled_cs, oled_dc, oled_sda, oled_scl};
+    assign oled_scl = uio_oe[0] ? uio_out[0] : 1'bz;
+    assign oled_sda = uio_oe[1] ? uio_out[1] : 1'bz;
+    assign oled_dc  = uio_oe[2] ? uio_out[2] : 1'bz;
+    assign oled_cs  = uio_oe[3] ? uio_out[3] : 1'bz;
+    assign host_aux = 3'bzzz;
 `else
     assign lane_in = pmod_j1;
     assign host_aux = 3'bzzz;
@@ -71,7 +82,10 @@ module top (
 
     // --- Other Wiring --------------------------------------------------
     assign pmod_j2 = 8'bzzzzzzzz;
-    assign {oled_scl, oled_sda, oled_dc, oled_cs, oled_rst, buzzer} = 6'bzzzzzz;
+`ifndef BUS_RP2350
+    assign {oled_scl, oled_sda, oled_dc, oled_cs} = 4'bzzzz;
+`endif
+    assign {oled_rst, buzzer} = 2'bzz;
     assign flash_cs_n = 1'b1;
     assign flash_dq = 4'bzzzz;
 endmodule
