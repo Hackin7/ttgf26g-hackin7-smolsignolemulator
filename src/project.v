@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Hackin7 / nuslayschips
  * SPDX-License-Identifier: Apache-2.0
  *
- * GF180 1x2 utilization prototype: host SPI + single shrunk mini-core.
+ * GF180 1x2 utilization prototype: host SPI + single shrunk mini-core + 1 lane.
  */
 
 `default_nettype none
@@ -22,6 +22,7 @@ module tt_um_hackin7_smolsignolemulator (
 
   localparam CDC_ADDR_W       = 1;  // 2 x 16-bit CDC RX/TX FIFOs
   localparam HOST_FIFO_ADDR_W = 0;  // 1 x 16-bit host<->core FIFOs
+  localparam LANE_FIFO_ADDR_W = 0;  // 1 x 16-bit lane cmd/resp FIFOs (+ empty bypass)
   localparam IMEM_ADDR_W      = 3;  // 8 x 16-bit DFF IMEM
   localparam REGFILE_NUM_GP   = 4;  // 4 x 16-bit GP registers (r0-r3)
   localparam BURST_CNT_W      = 5;
@@ -53,15 +54,21 @@ module tt_um_hackin7_smolsignolemulator (
   wire        core_run, core_start, core_stop;
   wire [8:0]  core_pc;
 
-  wire        lane_cmd_push, lane_resp_pop, lane_flush;
-  wire [15:0] lane_cmd_wdata;
+  // Lane 0 wires
+  wire        lane_cmd_push, lane_cmd_full, lane_resp_pop, lane_resp_empty, lane_flush;
+  wire        lane0_idle, lane0_err;
+  wire [15:0] lane_cmd_wdata, lane_resp_rdata;
+  wire [15:0] lane0_div_int;
+  wire [7:0]  lane0_div_frac;
+  wire [3:0]  lane0_pin_out, lane0_pin_oe;
+
   wire        link_tx_push, link_tx_flush, link_rx_pop, link_rx_flush;
   wire [15:0] link_tx_wdata;
 
   // Outputs
-  assign uo_out  = {core_pc[4:0], lane_cmd_push, core_run, host_spi_miso};
-  assign uio_out = lane_cmd_wdata[7:0];
-  assign uio_oe  = 8'h00;
+  assign uo_out  = {core_pc[3:0], lane0_err, lane0_idle, core_run, host_spi_miso};
+  assign uio_out = {4'b0, lane0_pin_out};
+  assign uio_oe  = {4'b0, lane0_pin_oe};
 
   spi_slave u_spi_slave (
       .sclk    (host_spi_sclk),
@@ -139,7 +146,10 @@ module tt_um_hackin7_smolsignolemulator (
       .core0_c2h_rdata (c2h_rdata),
       .core0_run       (core_run),
       .core0_start     (core_start),
-      .core0_stop      (core_stop)
+      .core0_stop      (core_stop),
+      .lane0_idle      (lane0_idle),
+      .lane0_div_int   (lane0_div_int),
+      .lane0_div_frac  (lane0_div_frac)
   );
 
   sync_fifo #(
@@ -174,6 +184,28 @@ module tt_um_hackin7_smolsignolemulator (
       .free (c2h_free)
   );
 
+  lane #(
+      .FIFO_ADDR_W(LANE_FIFO_ADDR_W)
+  ) u_lane0 (
+      .clk       (clk),
+      .rst_n     (rst_n),
+      .enable    (core_run),
+      .flush     (lane_flush),
+      .div_int   (lane0_div_int),
+      .div_frac  (lane0_div_frac),
+      .cmd_push  (lane_cmd_push),
+      .cmd_wdata (lane_cmd_wdata),
+      .cmd_full  (lane_cmd_full),
+      .resp_pop  (lane_resp_pop),
+      .resp_rdata(lane_resp_rdata),
+      .resp_empty(lane_resp_empty),
+      .idle      (lane0_idle),
+      .err       (lane0_err),
+      .pin_in    (uio_in[3:0]),
+      .pin_out   (lane0_pin_out),
+      .pin_oe    (lane0_pin_oe)
+  );
+
   core #(
       .CORE_ID    (1'b0),
       .IMEM_ADDR_W(IMEM_ADDR_W),
@@ -192,12 +224,12 @@ module tt_um_hackin7_smolsignolemulator (
       .imem_rdata     (imem_rdata),
       .lane_cmd_push  (lane_cmd_push),
       .lane_cmd_wdata (lane_cmd_wdata),
-      .lane_cmd_full  (1'b0),
+      .lane_cmd_full  (lane_cmd_full),
       .lane_resp_pop  (lane_resp_pop),
-      .lane_resp_rdata({8'h00, uio_in}),
-      .lane_resp_empty(ui_in[3]),
-      .lane_idle      (ui_in[4]),
-      .lane_err       (ui_in[5]),
+      .lane_resp_rdata(lane_resp_rdata),
+      .lane_resp_empty(lane_resp_empty),
+      .lane_idle      (lane0_idle),
+      .lane_err       (lane0_err),
       .lane_flush     (lane_flush),
       .link_tx_push   (link_tx_push),
       .link_tx_wdata  (link_tx_wdata),
@@ -219,9 +251,8 @@ module tt_um_hackin7_smolsignolemulator (
 
   // List all unused inputs/outputs to prevent warnings
   wire _unused = &{
-      ena, ui_in[7:6],
-      core_pc[8:5],
-      lane_cmd_wdata[15:8], lane_resp_pop, lane_flush,
+      ena, ui_in[7:3], uio_in[7:4],
+      core_pc[8:4],
       link_tx_push, link_tx_wdata, link_tx_flush,
       link_rx_pop, link_rx_flush,
       1'b0

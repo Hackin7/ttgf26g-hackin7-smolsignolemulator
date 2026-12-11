@@ -48,7 +48,12 @@ module spi_interface #(
     // Core control
     output logic                   core0_run,
     output logic                   core0_start,
-    output logic                   core0_stop
+    output logic                   core0_stop,
+
+    // Lane 0 divider configuration (atomic host writes, idle lane only)
+    input  logic                   lane0_idle,
+    output logic [15:0]            lane0_div_int,
+    output logic [7:0]             lane0_div_frac
 );
 
 localparam [15:0] CMD_HBEAT        = 16'h0001;
@@ -56,6 +61,7 @@ localparam [15:0] CMD_ECHO         = 16'h0002;
 
 localparam [15:0] CMD_IROM_RD      = 16'h0010;
 localparam [15:0] CMD_IROM_WR      = 16'h0011;
+localparam [15:0] CMD_L0_CLKDIV    = 16'h0014;
 
 localparam [15:0] CMD_C0_FF_FLUSH  = 16'h0016;
 localparam [15:0] CMD_C0_FF_ST_IN  = 16'h0018;
@@ -76,7 +82,9 @@ typedef enum logic [3:0] {
     STATE_IROM_RD_PUSH,
     STATE_FIFO_SIZE,
     STATE_FIFO_PUSH,
-    STATE_FIFO_POP
+    STATE_FIFO_POP,
+    STATE_DIV_INT,
+    STATE_DIV_FRAC
 } state_t;
 
 // registers
@@ -94,6 +102,7 @@ logic [IMEM_ADDR_W-1:0]   addr_r;
 logic [BURST_CNT_W-1:0]   cnt_r;
 
 logic                     core0_run_r;
+logic [15:0]              div_int_pending_r;
 
 // wires
 logic                     cs_end;
@@ -167,7 +176,9 @@ always_comb begin
 
     STATE_BURST_ADDR,
     STATE_BURST_SIZE,
-    STATE_FIFO_SIZE: begin
+    STATE_FIFO_SIZE,
+    STATE_DIV_INT,
+    STATE_DIV_FRAC: begin
       rx_ren = ~rx_empty;
     end
 
@@ -233,8 +244,11 @@ always_ff @(posedge clk or negedge rst_n) begin
     state_r     <= STATE_IDLE;
     is_write_r  <= 1'b0;
     addr_r      <= '0;
-    cnt_r       <= '0;
-    core0_run_r <= 1'b0;
+    cnt_r             <= '0;
+    core0_run_r       <= 1'b0;
+    div_int_pending_r <= 16'd1;
+    lane0_div_int     <= 16'd1;
+    lane0_div_frac    <= 8'd0;
   end
   else begin
     case (state_r)
@@ -263,6 +277,8 @@ always_ff @(posedge clk or negedge rst_n) begin
 
             CMD_C0_START: core0_run_r <= 1'b1;
             CMD_C0_STOP:  core0_run_r <= 1'b0;
+
+            CMD_L0_CLKDIV: state_r <= STATE_DIV_INT;
 
             default: ;
           endcase
@@ -330,6 +346,23 @@ always_ff @(posedge clk or negedge rst_n) begin
         if (txr_r & ~end_r & ~tx_full) begin
           cnt_r <= cnt_r - {{(BURST_CNT_W-1){1'b0}}, 1'b1};
           if (cnt_r == {{(BURST_CNT_W-1){1'b0}}, 1'b1}) state_r <= STATE_IDLE;
+        end
+      end
+
+      STATE_DIV_INT: begin
+        if (rx_ren) begin
+          div_int_pending_r <= rx_data;
+          state_r <= STATE_DIV_FRAC;
+        end
+      end
+
+      STATE_DIV_FRAC: begin
+        if (rx_ren) begin
+          if (lane0_idle) begin
+            lane0_div_int  <= div_int_pending_r;
+            lane0_div_frac <= rx_data[7:0];
+          end
+          state_r <= STATE_IDLE;
         end
       end
 

@@ -22,7 +22,8 @@ PROJECT_SOURCES = project.v \
   core/core_fw.sv \
   core/core_fifos.sv \
   core/core_status.sv \
-  core/core.sv
+  core/core.sv \
+  lane/lane.sv
 
 ifneq ($(GATES),yes)
 
