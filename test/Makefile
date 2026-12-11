@@ -54,6 +54,7 @@ COMPILE_ARGS		+= -g2012
 endif
 
 # Include the testbench sources:
+VERILOG_SOURCES += $(PWD)/../macros/gds_art/verilog/gds_art.v
 VERILOG_SOURCES += $(PWD)/tb.v
 TOPLEVEL = tb
 

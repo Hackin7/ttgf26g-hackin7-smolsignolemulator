@@ -227,6 +227,9 @@ module tt_um_hackin7_smolsignolemulator (
   assign uio_out = {4'b0, lane0_pin_out};
   assign uio_oe  = {4'b0, lane0_pin_oe};
 
+  (* keep *)
+  gds_art u_gds_art ();
+
   wire _unused = &{ena, ui_in[7:3], uio_in[7:4], core_pc[8:4],
                    link_tx_push, link_tx_wdata, link_tx_flush,
                    link_rx_pop, link_rx_flush, 1'b0};
