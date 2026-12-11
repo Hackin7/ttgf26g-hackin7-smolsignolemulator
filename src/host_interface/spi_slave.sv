@@ -1,74 +1,140 @@
-// SPI mode 0 slave, 16-bit words, MSB first. Runs on sclk.
+/*
+ * Copyright (c) 2026 nuslayschips
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * SPI mode 0 slave, 16-bit words, MSB first, oversampled in the clk domain.
+ * Drop-in replacement for sclk-domain spi_slave + 2x cdc_fifo for 1x2 GF180 area.
+ * Preserves the exact 2-word reply latency of the original SPI protocol.
+ */
+`default_nettype none
+
 module spi_slave (
+    input  logic        clk,
+    input  logic        rst_n,
+
     input  logic        sclk,
     input  logic        cs_n,       // active low
     input  logic        mosi,
     output logic        miso,
-    input  logic        rst_n,
 
-    // rx FIFO write side (sclk domain)
+    // rx single-word buffer read side (clk domain)
     output logic [15:0] rx_data,
-    output logic        rx_wen,
-    input  logic        rx_full,
+    output logic        rx_empty,
+    input  logic        rx_ren,
 
-    // tx FIFO read side (sclk domain)
+    // tx single-word buffer write side (clk domain)
     input  logic [15:0] tx_data,
-    output logic        tx_ren,
-    input  logic        tx_empty
+    input  logic        tx_wen,
+    output logic        tx_full,
+    input  logic        tx_rst_n    // active low flush when cs_n is high
 );
 
-// registers
+// Input synchronizers
+logic [2:0]  sclk_s_r;
+logic [1:0]  cs_s_r;
+logic [1:0]  mosi_s_r;
+
+// SPI shifter state
 logic [3:0]  bit_cnt_r;
 logic [14:0] shift_r;
 logic [1:0]  wcnt_r;
-logic [15:0] nxt_r;
 logic [15:0] tx_sh_r;
-// wires
-logic        cs_rst_n;
+logic        tx_ready_r;
+
+// 1-word RX and TX holding buffers
+logic [15:0] rx_buf_r;
+logic        rx_valid_r;
+logic [15:0] tx_buf_r;
+logic        tx_valid_r;
+
+logic        sclk_rise;
+logic        sclk_fall;
+logic        cs_active;
+logic        mosi_sync;
 logic        word_end;
 logic        tx_slot;
+logic        tx_pop;
 
-// --- ASSUMPTIONS ---
-// -: cs_n high drops a partly received word
-// -: words 0 and 1 of a transaction send zero on miso
-// -: tx FIFO word must be pushed before sclk edge 16 of the prior word
-// -: a word that arrives while rx_full is dropped
+assign sclk_rise = sclk_s_r[1] & ~sclk_s_r[2];
+assign sclk_fall = ~sclk_s_r[1] & sclk_s_r[2];
+assign cs_active = ~cs_s_r[1];
+assign mosi_sync = mosi_s_r[1];
 
-assign cs_rst_n = rst_n & ~cs_n;
-assign word_end = (bit_cnt_r == 4'd15);
-assign tx_slot  = |wcnt_r;
+assign word_end  = (bit_cnt_r == 4'd15);
+assign tx_slot   = |wcnt_r;
+assign tx_pop    = cs_active & sclk_fall & (bit_cnt_r == 4'd0) & tx_ready_r;
 
-assign rx_data  = {shift_r, mosi};
-assign rx_wen   = word_end & ~rx_full;
-assign tx_ren   = word_end & tx_slot & ~tx_empty;
-assign miso     = tx_sh_r[15];
+assign miso      = tx_sh_r[15];
+assign rx_data   = rx_buf_r;
+assign rx_empty  = ~rx_valid_r;
+assign tx_full   = tx_valid_r;
 
-// Receive and word bookkeeping
-always_ff @(posedge sclk or negedge cs_rst_n) begin
-  if (~cs_rst_n) begin
-    bit_cnt_r <= '0;
-    shift_r   <= '0;
-    wcnt_r    <= '0;
-    nxt_r     <= '0;
-  end
-  else begin
-    bit_cnt_r <= bit_cnt_r + 4'd1;
-    shift_r   <= {shift_r[13:0], mosi};
-    if (word_end) begin
-      if (wcnt_r != 2'd3) wcnt_r <= wcnt_r + 2'd1;
-      nxt_r <= (tx_slot & ~tx_empty) ? tx_data : 16'h0000;
+always_ff @(posedge clk or negedge rst_n) begin
+  if (~rst_n) begin
+    sclk_s_r   <= 3'b000;
+    cs_s_r     <= 2'b11;
+    mosi_s_r   <= 2'b00;
+    bit_cnt_r  <= 4'd0;
+    shift_r    <= 15'd0;
+    wcnt_r     <= 2'd0;
+    tx_sh_r    <= 16'd0;
+    tx_ready_r <= 1'b0;
+    rx_buf_r   <= 16'd0;
+    rx_valid_r <= 1'b0;
+    tx_buf_r   <= 16'd0;
+    tx_valid_r <= 1'b0;
+  end else begin
+    sclk_s_r <= {sclk_s_r[1:0], sclk};
+    cs_s_r   <= {cs_s_r[0], cs_n};
+    mosi_s_r <= {mosi_s_r[0], mosi};
+
+    // RX buffer drain
+    if (rx_ren) begin
+      rx_valid_r <= 1'b0;
     end
-  end
-end
 
-// Transmit shifter, changes on the falling edge
-always_ff @(negedge sclk or negedge cs_rst_n) begin
-  if (~cs_rst_n) begin
-    tx_sh_r <= '0;
-  end
-  else begin
-    if (bit_cnt_r == 4'd0) tx_sh_r <= nxt_r;
-    else tx_sh_r <= {tx_sh_r[14:0], 1'b0};
+    // TX buffer flush / push / pop
+    if (~tx_rst_n) begin
+      tx_valid_r <= 1'b0;
+    end else begin
+      if (tx_pop) begin
+        tx_valid_r <= 1'b0;
+      end
+      if (tx_wen & (~tx_valid_r | tx_pop)) begin
+        tx_buf_r   <= tx_data;
+        tx_valid_r <= 1'b1;
+      end
+    end
+
+    if (~cs_active) begin
+      bit_cnt_r  <= 4'd0;
+      shift_r    <= 15'd0;
+      wcnt_r     <= 2'd0;
+      tx_sh_r    <= 16'd0;
+      tx_ready_r <= 1'b0;
+    end else begin
+      if (sclk_rise) begin
+        bit_cnt_r <= bit_cnt_r + 4'd1;
+        shift_r   <= {shift_r[13:0], mosi_sync};
+        if (word_end) begin
+          if (~rx_valid_r | rx_ren) begin
+            rx_buf_r   <= {shift_r, mosi_sync};
+            rx_valid_r <= 1'b1;
+          end
+          if (wcnt_r != 2'd3) begin
+            wcnt_r <= wcnt_r + 2'd1;
+          end
+          tx_ready_r <= tx_slot & tx_valid_r;
+        end
+      end else if (sclk_fall) begin
+        if (bit_cnt_r == 4'd0) begin
+          tx_sh_r    <= tx_ready_r ? tx_buf_r : 16'h0000;
+          tx_ready_r <= 1'b0;
+        end else begin
+          tx_sh_r <= {tx_sh_r[14:0], 1'b0};
+        end
+      end
+    end
   end
 end
 

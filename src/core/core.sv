@@ -117,7 +117,7 @@ module core #(
   assign lane_cmd_push  = tx_ctl.io.push;
   assign lane_cmd_wdata = tx_ctl.io.wdata;
   assign lane_resp_pop  = rx_ctl.io.pop;
-  assign lane_flush     = tx_ctl.io.flush | rx_ctl.io.flush | stop;
+  assign lane_flush     = tx_ctl.io.flush | rx_ctl.io.flush;
 
   assign link_tx_push   = tx_ctl.link.push;
   assign link_tx_wdata  = tx_ctl.link.wdata;

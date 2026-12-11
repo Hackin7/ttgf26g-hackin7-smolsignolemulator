@@ -10,7 +10,8 @@
 
 module spi_interface #(
     parameter int IMEM_ADDR_W = 4,
-    parameter int BURST_CNT_W = 8
+    parameter int BURST_CNT_W = 6,
+    parameter int DIV_W       = 12
 ) (
     input  logic                   clk,
     input  logic                   rst_n,
@@ -52,8 +53,7 @@ module spi_interface #(
 
     // Lane 0 divider configuration (atomic host writes, idle lane only)
     input  logic                   lane0_idle,
-    output logic [15:0]            lane0_div_int,
-    output logic [7:0]             lane0_div_frac
+    output logic [DIV_W-1:0]       lane0_div_int
 );
 
 localparam [15:0] CMD_HBEAT        = 16'h0001;
@@ -102,7 +102,6 @@ logic [IMEM_ADDR_W-1:0]   addr_r;
 logic [BURST_CNT_W-1:0]   cnt_r;
 
 logic                     core0_run_r;
-logic [15:0]              div_int_pending_r;
 
 // wires
 logic                     cs_end;
@@ -246,9 +245,7 @@ always_ff @(posedge clk or negedge rst_n) begin
     addr_r      <= '0;
     cnt_r             <= '0;
     core0_run_r       <= 1'b0;
-    div_int_pending_r <= 16'd1;
-    lane0_div_int     <= 16'd1;
-    lane0_div_frac    <= 8'd0;
+    lane0_div_int     <= {{(DIV_W-1){1'b0}}, 1'b1};
   end
   else begin
     case (state_r)
@@ -351,17 +348,13 @@ always_ff @(posedge clk or negedge rst_n) begin
 
       STATE_DIV_INT: begin
         if (rx_ren) begin
-          div_int_pending_r <= rx_data;
+          if (lane0_idle) lane0_div_int <= rx_data[DIV_W-1:0];
           state_r <= STATE_DIV_FRAC;
         end
       end
 
       STATE_DIV_FRAC: begin
         if (rx_ren) begin
-          if (lane0_idle) begin
-            lane0_div_int  <= div_int_pending_r;
-            lane0_div_frac <= rx_data[7:0];
-          end
           state_r <= STATE_IDLE;
         end
       end

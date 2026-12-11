@@ -18,7 +18,6 @@ project:
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "project.v"
-    - "host_interface/cdc_fifo.sv"
     - "host_interface/spi_slave.sv"
     - "host_interface/spi_interface.sv"
     - "host_interface/sync_fifo.sv"

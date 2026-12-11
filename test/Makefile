@@ -7,7 +7,6 @@ FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
 PROJECT_SOURCES = project.v \
-  host_interface/cdc_fifo.sv \
   host_interface/spi_slave.sv \
   host_interface/spi_interface.sv \
   host_interface/sync_fifo.sv \
