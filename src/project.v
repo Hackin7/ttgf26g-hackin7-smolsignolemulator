@@ -23,12 +23,12 @@ module tt_um_hackin7_smolsignolemulator (
   // Config 6b sizing for GF180 1x2 (16x16 latch-based IMEM):
   // - clk-domain spi_slave (shared 16-bit shift reg, no CDC FIFOs)
   // - 16x16 latch-based IMEM (IMEM_ADDR_W = 4, gf180mcu_fd_sc_mcu7t5v0__latq_1)
-  // - 3x16 regfile (NUM_GP = 3: r0..r2), 4-bit core PC
+  // - 4x16 regfile (NUM_GP = 4: r0..r3), 4-bit core PC
   // - 1x16 host FIFOs (HOST_FIFO_ADDR_W = 0)
   // - 1x16 lane cmd FIFO + 1x4 lane resp FIFO (LANE_FIFO_ADDR_W = 0) + 8-bit divider
   localparam IMEM_ADDR_W      = 4;
   localparam IMEM_DEPTH       = 16;
-  localparam NUM_GP           = 3;
+  localparam NUM_GP           = 4;
   localparam HOST_FIFO_ADDR_W = 0;
   localparam LANE_FIFO_ADDR_W = 0;
   localparam DIV_W            = 8;
@@ -226,6 +226,9 @@ module tt_um_hackin7_smolsignolemulator (
   assign uo_out  = {core_pc[3:0], lane0_err, lane0_idle, core_run, host_spi_miso};
   assign uio_out = {4'b0, lane0_pin_out};
   assign uio_oe  = {4'b0, lane0_pin_oe};
+
+  (* keep *)
+  gds_art u_gds_art ();
 
   wire _unused = &{ena, ui_in[7:3], uio_in[7:4], core_pc[8:4],
                    link_tx_push, link_tx_wdata, link_tx_flush,
