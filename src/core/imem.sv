@@ -14,7 +14,7 @@
 
 module imem #(
     parameter int IMEM_ADDR_W = 5,
-    parameter int IMEM_DEPTH  = 24
+    parameter int IMEM_DEPTH  = 20
 ) (
     input  logic                   clk,
 
