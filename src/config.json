@@ -14,8 +14,9 @@
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
   "PL_TARGET_DENSITY_PCT": 85,
+  "PL_MAX_DISPLACEMENT_X": 1000,
+  "PL_MAX_DISPLACEMENT_Y": 500,
   "SYNTH_STRATEGY": "AREA 3",
-  "RT_MAX_LAYER": "Metal3",
   "MACROS": {
     "gds_art": {
       "gds": ["dir::../macros/gds_art/gds/gds_art.gds"],
