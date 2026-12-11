@@ -12,7 +12,7 @@ CircuitPython. Ported from the nuslayschips `fpga/greymechaarmy` workflow.
 | `Makefile`, `chip_sources.f`, `pinout.lpf` | Yosys / nextpnr-ecp5 / ecppack build |
 | `rtl/top.v`, `rtl/dut_adapter.v` | Board wrapper: OSCG clock, SPI, LEDs, J1, RP2350 traces |
 | `rtl/demo_*.v` | Board-only demo image (no chip RTL) |
-| `check_uart_netlist.py` | Rejects a `chip-uart` netlist without a GP15 driver |
+| `check_uart_netlist.py` | Rejects a `chip-uart` netlist without a GP15 driver or a GP14 input |
 | `rp2350/tt_chip_test.py` | CircuitPython client: protocol helpers and hardware tests |
 | `rp2350/test_*.py` | `--run` scripts |
 | `sim/` | cocotb board simulations that run the real client against the RTL |
@@ -24,7 +24,7 @@ CircuitPython. Ported from the nuslayschips `fpga/greymechaarmy` workflow.
 |---|---|
 | `demo` | Board-only SPI register demo; checks the badge and SPI wiring |
 | `chip` | The chip; lane 0 P0..P3 on J1 pins 0..3 |
-| `chip-uart` | As `chip`, plus lane 0 P0 also drives RP2350 GP15 (UART0 RX). No jumpers |
+| `chip-uart` | As `chip`, plus lane 0 P0 also drives RP2350 GP15 (UART0 RX) and RP2350 GP14 (UART0 TX) replaces J1 pin 1 as lane 0 P1. No jumpers |
 
 Board mapping (all images): RP2350 SPI1 GP10 SCLK / GP11 MOSI / GP8 MISO /
 GP9 CS to `ui_in[0..2]` and `uo_out[0]`; GP12 drives `rst_n`; `uo_out[7:0]`
@@ -71,18 +71,43 @@ python3 -m unittest discover -s tests -p 'test_*.py'
   clocks on GP15, then runs the 13-word 8N1 transmitter from `test/test.py`
   with the bit time split into `hold x divider` (within 1%). It sends all 256
   byte values plus a text tail, 282 bytes, at 115200 and 9600 baud.
+- `uart_rx_test()`: the RP2350 sends the same 282 bytes on GP14, one at a
+  time, at 115200 and 9600 baud. The 13-word receiver (`uart_rx_program`)
+  returns each as `(byte << 8) | 0x01`, and the client pops and checks each
+  one before sending the next.
+
+### The UART receiver
+
+The lane does the timing; the core only queues commands and collects bits.
+With one tick = half a bit (`half x divider` clocks), per byte it queues:
+
+1. a wait for a falling edge on P1 (`0x2D00`, the start bit);
+2. a 1.5-bit delay (hold `3 x half`), reaching the middle of data bit 0;
+3. eight one-bit commands (hold `2 x half`) that each sample P1 one clock
+   after they launch, so each samples the middle of a data bit.
+
+`POPSR r1, f0, 1` shifts each sample in at bit 15. Instead of a counter,
+`LIH r1, 1` plants a sentinel at bit 8 that reaches bit 0 after exactly eight
+shifts, leaving the byte in bits 15..8. The eighth sample command ends in the
+middle of the stop bit, so the next wait catches the next start edge. The
+stop bit is not checked.
+
+The core-to-host FIFO holds one word: if the host has not popped a byte when
+the next one completes, the core stalls and misses the following start bit.
+Back-to-back bytes therefore need a host that polls faster than one byte time.
 
 The client paces the depth-1 host FIFO by polling `free` before each push and
 before each pop; pushing to a full FIFO would drop the word.
 
 ## Design limits
 
-- 13-word program memory and three registers. UART RX and I2C programs from
-  the nuslayschips repo (27 and 66 words, command tables) do not fit, so only
-  UART TX is tested.
+- 13-word program memory and three registers: one program at a time, so no
+  UART echo. The nuslayschips I2C program (66 words, command tables) does not
+  fit; UART TX and RX each fit in exactly 13 words.
 - 8-bit lane divider (1..256 clocks per tick, no fraction) and up to 31 ticks
   per command. One UART bit is at most 31 x 256 = 7936 clocks, so the slowest
-  baud is about 3.3 kbaud at 25.83 MHz.
+  baud is about 3.3 kbaud for TX at 25.83 MHz. RX needs a 1.5-bit delay in
+  one command (3 x 10 half-bit ticks of up to 256 clocks), so about 5 kbaud.
 - Program memory reads share the fetch port: read it only while stopped.
 
 ## Results (2026-12-11, COM14 badge)
@@ -92,6 +117,7 @@ before each pop; pushing to a full FIFO would drop the word.
 | `demo` on hardware | PASS |
 | `chip`: `production_test`, `lane_test` | PASS |
 | `chip-uart`: UART TX at 115200 (hold 1 x div 226) and 9600 (hold 21 x div 129), 282 bytes each | PASS; measured clock 25.993 MHz |
-| Routed timing at 25.83 MHz | `chip` 65.92 MHz max, `chip-uart` 65.99 MHz max |
-| Simulations: `demo`, `chip`, `chip-uart` | PASS |
-| Client unit tests (8), runner unit tests (23), `test/` cocotb | PASS |
+| Routed timing at 25.83 MHz | `chip` 65.92 MHz max, `chip-uart` (with GP14 input) 64.43 MHz max |
+| `chip-uart`: UART TX again, then RX at 115200 (half-bit 1 x div 113) and 9600 (half-bit 8 x div 169), 282 bytes each | PASS; measured clock 25.96 MHz (2026-12-12) |
+| Simulations: `demo`, `chip`, `chip-uart` (TX and RX at both rates) | PASS |
+| Client unit tests (10), runner unit tests (23), `test/` cocotb | PASS |

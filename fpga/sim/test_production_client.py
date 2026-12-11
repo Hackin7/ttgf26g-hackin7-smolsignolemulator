@@ -140,5 +140,26 @@ class ProductionTests(unittest.TestCase):
             client.uart_timing(clock, 1200)  # needs > 31 x 256 clocks per bit
 
 
+    def test_uart_rx_program_fits_and_patches_half_bit(self):
+        program = client.uart_rx_program(6)
+        self.assertEqual(len(program), client.IMEM_DEPTH)
+        self.assertEqual(program[1], 0x802D)  # wait, falling edge (cond 3), P1
+        self.assertEqual(program[3], 0x8012)  # delay 18 ticks = 1.5 bits
+        self.assertEqual(program[5], 0x804C)  # sample after 1 clock, hold 12 = 1 bit
+        for half in (0, 11):
+            with self.assertRaises(ValueError):
+                client.uart_rx_program(half)
+
+    def test_uart_rx_timing_at_nominal_clock(self):
+        clock = 310e6 / 12
+        self.assertEqual(client.uart_rx_timing(clock, 115200), (1, 112))
+        half, divider = client.uart_rx_timing(clock, 9600)
+        target = clock / (2 * 9600)
+        self.assertLess(abs(half * divider - target) / target, 0.002)
+        self.assertLessEqual(half, client.RX_HALF_MAX)
+        with self.assertRaises(ValueError):
+            client.uart_rx_timing(clock, 2400)  # half-bit needs > 10 x 256 clocks
+
+
 if __name__ == "__main__":
     unittest.main()

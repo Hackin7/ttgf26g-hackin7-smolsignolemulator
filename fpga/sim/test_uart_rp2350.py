@@ -49,3 +49,39 @@ async def uart_tx_to_rp2350_gp15(tb):
         assert got == bytes([0xFF]) + payload, "%d baud: %r" % (baud, got)
         tb._log.info("UART TX %d baud (hold %d x div %d): %s", baud, hold, divider, got.hex())
     await bridge(client.reset)()
+
+
+async def send(tb, value, bit_ns):
+    """Transmit one 8N1 frame on GP14, as the RP2350 UART would."""
+    for level in [0] + [(value >> bit) & 1 for bit in range(8)] + [1]:
+        tb.rp_uart_tx.value = level
+        await Timer(bit_ns, unit="ns", round_mode="round")
+
+
+@cocotb.test()
+async def uart_rx_from_rp2350_gp14(tb):
+    tb.rp_uart_tx.value = 1
+    await initialize(tb)
+    client = load_client(tb)
+    device = client.Production()
+    payload = bytes([0x00, 0xFF, 0x55, 0xAA, 0x81, 0x3C, 0x0D, 0x0A])
+    for baud in (115200, 9600):
+        await bridge(client.reset)()
+        half, divider = client.uart_rx_timing(CLOCK_HZ, baud)
+        program = client.uart_rx_program(half)
+        await bridge(device.write_program)(program)
+        assert await bridge(device.read_program)(len(program)) == program
+        await bridge(device.set_divider)(divider)
+        await bridge(device.start)()
+        # Real UART bit time (not the rounded lane timing) checks tolerance.
+        bit_ns = 1e9 / baud
+        words = []
+        for value in payload:
+            await send(tb, value, bit_ns)
+            words += await bridge(device.pop)(1)
+        assert words == [(v << 8) | 1 for v in payload], "%d baud: %s" % (
+            baud, [hex(w) for w in words])
+        assert await bridge(device.free)(True) == 1, "Unexpected extra RX word"
+        tb._log.info("UART RX %d baud (half %d x div %d): %s", baud, half, divider,
+                     bytes(w >> 8 for w in words).hex())
+    await bridge(client.reset)()

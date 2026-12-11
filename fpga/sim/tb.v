@@ -25,6 +25,9 @@ module tb;
     // RP2350 UART0 RX on GP15 idles high through its input pull-up.
     pullup(host_aux[2]);
     wire uart_rx = host_aux[2];
+    // RP2350 UART0 TX on GP14 drives lane 0 P1.
+    reg rp_uart_tx = 1;
+    assign host_aux[1] = rp_uart_tx;
 `endif
     tri [5:0] shared_io;
     tri [3:0] flash_dq;

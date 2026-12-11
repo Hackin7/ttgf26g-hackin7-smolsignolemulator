@@ -318,6 +318,51 @@ def uart_timing(clock_hz, baud):
     return best[1], best[2]
 
 
+RX_HALF_MAX = 10     # delay command holds 3 half-bits: 3 x 10 <= 31
+
+
+def uart_rx_program(half=1):
+    """13-word 8N1 receiver on lane P1; one tick = 1/(2*half) of a bit.
+
+    Each received byte reaches the host as (byte << 8) | 0x01. The lane
+    times everything: wait for the start edge, wait 1.5 bits, then eight
+    one-bit commands that each sample P1 one clock after they launch.
+    """
+    if not isinstance(half, int) or not 1 <= half <= RX_HALF_MAX:
+        raise ValueError("half must be 1..10")
+    return [
+        0x7000,                    # LI    r0, 0        ; commands drive nothing
+        0x802D,                    # LIH   r0, 0x2D     ; wait: falling edge on P1
+        0xD000,                    # PUSH  f0, r0
+        0x8000 | (3 * half),       # LIH   r0, 3*half   ; delay 1.5 bits
+        0xD000,                    # PUSH  f0, r0
+        0x8040 | (2 * half),       # LIH   r0, 0x40|2*half ; sample, hold 1 bit
+        0x8101,                    # LIH   r1, 0x01     ; sentinel at bit 8
+        0xD000,                    # PUSH  f0, r0       ; loop: one sample
+        0xC113,                    # POPSR r1, f0, 1    ; shift in P1 at bit 15
+        0x1103,                    # BTST  r1, 0        ; sentinel reached bit 0?
+        0x9007,                    # BEQ   7
+        0xD018,                    # PUSH  f2, r1       ; (byte << 8) | 0x01
+        0xA001,                    # JMP   1            ; re-arm the wait
+    ]
+
+
+def uart_rx_timing(clock_hz, baud):
+    """Return (half, divider): half x divider clocks = half a bit, within 1%."""
+    target = clock_hz / (2 * baud)
+    best = None
+    for half in range(1, RX_HALF_MAX + 1):
+        divider = int(target / half + 0.5)
+        if not 1 <= divider <= DIV_MAX:
+            continue
+        error = abs(half * divider - target) / target
+        if best is None or error < best[0] - 1e-12:
+            best = (error, half, divider)
+    if best is None or best[0] > 0.01:
+        raise ValueError("%d baud is not reachable from %.0f Hz" % (baud, clock_hz))
+    return best[1], best[2]
+
+
 def production_test():
     """Destructive smoke test of SPI, IMEM, host FIFOs and the mini-core."""
     device = Production()
@@ -472,6 +517,54 @@ def uart_tx_test(bauds=(115200, 9600)):
         finally:
             reset()
 
+
+def uart_rx_test(bauds=(115200, 9600), frequency=None):
+    """RP2350 UART0 TX GP14 -> lane P1 -> core UART RX -> host FIFO (chip-uart).
+
+    The core-to-host FIFO holds one word, so bytes are sent one at a time and
+    each is popped before the next. Resets and releases the UART on every exit.
+    """
+    import board
+    import busio
+    device = Production()
+    uart = None
+    reset()
+    try:
+        assert device.heartbeat() == 0xFFFF, "Heartbeat mismatch"
+        if frequency is None:
+            frequency = _measure_fpga_clock(device)
+        payload = bytes(range(256)) + b"\x00\xff\x55\xaa\x81\x7esmolsignol UART RX\r\n"
+        for baud in bauds:
+            reset()
+            half, divider = uart_rx_timing(frequency, baud)
+            program = uart_rx_program(half)
+            device.write_program(program)
+            assert device.read_program(len(program)) == program, "UART RX program mismatch"
+            device.set_divider(divider)
+            # Drive GP14 idle high before the core arms its start-edge wait.
+            uart = busio.UART(tx=board.GP14, baudrate=baud, bits=8, parity=None, stop=1)
+            time.sleep(0.002)
+            device.start()
+            for index, value in enumerate(payload):
+                assert uart.write(bytes((value,))) == 1, "Short UART write"
+                word = device.pop(1)[0]
+                assert word & 0xFF == 0x01, "Bad RX sentinel %04x at %d" % (word, index)
+                assert word >> 8 == value, "UART RX %d mismatch at %d: %02x != %02x" % (
+                    baud, index, word >> 8, value)
+            time.sleep(0.01)
+            assert device.free(output=True) == 1, "Unexpected extra UART RX data"
+            assert device.heartbeat() == 0xFFFF, "SPI stopped working during UART RX test"
+            print("PASS: UART RX %d baud (half-bit %d x div %d), %d bytes, all 256 values"
+                  % (baud, half, divider, len(payload)))
+            uart.deinit()
+            uart = None
+        return True
+    finally:
+        try:
+            if uart is not None:
+                uart.deinit()
+        finally:
+            reset()
 
 
 def deinit():

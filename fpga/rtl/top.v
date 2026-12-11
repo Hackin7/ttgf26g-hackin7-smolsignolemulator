@@ -39,13 +39,18 @@ module top (
 
     // --- DUT ---------------------------------------------------------
     wire [7:0] uo_out, uio_out, uio_oe;
-    wire [7:0] lane_in = pmod_j1;
+    wire [7:0] lane_in;
 `ifdef UART_RP2350
-    // Test image only: lane 0 P0 (UART TX) -> RP2350 UART0 RX GP15, as well
-    // as J1 pin 0. No J1 jumpers required. GP13/GP14 are left undriven.
+    // Test image only, no J1 jumpers required:
+    //   lane 0 P0 (UART TX) -> RP2350 UART0 RX GP15 (and J1 pin 0)
+    //   RP2350 UART0 TX GP14 -> lane 0 P1 (UART RX) instead of J1 pin 1
+    assign lane_in = {pmod_j1[7:2], host_aux[1], pmod_j1[0]};
     assign host_aux[2] = uio_oe[0] ? uio_out[0] : 1'bz;
-    assign host_aux[1:0] = 2'bzz;
+    // GP14 is an input: leave it undriven, rather than assigning constant Z
+    // (which Yosys can propagate into the lane input before IO inference).
+    assign host_aux[0] = 1'bz;
 `else
+    assign lane_in = pmod_j1;
     assign host_aux = 3'bzzz;
 `endif
     // SPI interface
