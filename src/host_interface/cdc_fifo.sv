@@ -52,7 +52,13 @@ assign write_bin_ptr_nx  = write_bin_ptr_r + {{ADDR_WIDTH{1'b0}}, wpush};
 assign write_grey_ptr_nx  = (write_bin_ptr_nx >> 1) ^ write_bin_ptr_nx;
 assign read_bin_ptr_nx  = read_bin_ptr_r + {{ADDR_WIDTH{1'b0}}, rpop};
 assign read_grey_ptr_nx  = (read_bin_ptr_nx >> 1) ^ read_bin_ptr_nx;
-assign full_nx  = (write_grey_ptr_nx == {~read_grey_write_sync2_r[ADDR_WIDTH:ADDR_WIDTH-1], read_grey_write_sync2_r[ADDR_WIDTH-2:0]});
+generate
+  if (ADDR_WIDTH == 1) begin : gen_full_aw1
+    assign full_nx = (write_grey_ptr_nx == ~read_grey_write_sync2_r);
+  end else begin : gen_full_awn
+    assign full_nx = (write_grey_ptr_nx == {~read_grey_write_sync2_r[ADDR_WIDTH:ADDR_WIDTH-1], read_grey_write_sync2_r[ADDR_WIDTH-2:0]});
+  end
+endgenerate
 assign empty_nx = (read_grey_ptr_nx == write_grey_read_sync2_r);
 
 assign wfull  = full_r;

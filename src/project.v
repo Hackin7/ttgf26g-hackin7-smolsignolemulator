@@ -20,11 +20,11 @@ module tt_um_hackin7_smolsignolemulator (
     input  wire       rst_n     // reset_n - low to reset
 );
 
-  localparam CDC_ADDR_W       = 2;  // 4 x 16-bit CDC RX/TX FIFOs
-  localparam HOST_FIFO_ADDR_W = 1;  // 2 x 16-bit host<->core FIFOs
-  localparam IMEM_ADDR_W      = 4;  // 16 x 16-bit DFF IMEM
-  localparam REGFILE_NUM_GP   = 8;  // 8 x 16-bit GP registers (r0-r7)
-  localparam BURST_CNT_W      = 8;
+  localparam CDC_ADDR_W       = 1;  // 2 x 16-bit CDC RX/TX FIFOs
+  localparam HOST_FIFO_ADDR_W = 0;  // 1 x 16-bit host<->core FIFOs
+  localparam IMEM_ADDR_W      = 3;  // 8 x 16-bit DFF IMEM
+  localparam REGFILE_NUM_GP   = 4;  // 4 x 16-bit GP registers (r0-r3)
+  localparam BURST_CNT_W      = 5;
 
   // SPI pins
   wire host_spi_sclk = ui_in[0];
