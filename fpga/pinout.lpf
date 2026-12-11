@@ -1,0 +1,138 @@
+# GreyMecha/Army ECP5-25K CABGA256 board interface map.
+# Every active LOCATE/IOBUF entry has a matching rtl/top.v port bit.
+# Electrical standard follows the corrected GreyMechaArmy_Tests PSRAM/GBA
+# references (+3V3 board I/O), rather than older LVCMOS25 example constraints.
+# All locations are FPGA BGA sites; connector pad numbers appear separately.
+#
+# Dedicated configuration resources are NOT fabric GPIO/top-level ports:
+# M10=TDO/GP16, T11=TMS/GP17, R11=TDI/GP18, T10=TCK/GP19,
+# R9=PROGRAMN/programming control GP20, P9=DONE, N10/P10/R10=CFG straps.
+# N9 is the dedicated configuration-flash MCLK: use USRMCLK if needed;
+# do not declare a normal fabric flash_sck port at this site.
+# Power/ground, unused package balls and configuration straps are not GPIO.
+
+# Optional external oscillator input. The current design uses OSCG instead;
+# no external-clock frequency is assumed or constrained here.
+LOCATE COMP "clk_ext" SITE "A7";
+IOBUF PORT "clk_ext" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+
+# Seven active-low buttons. They are exposed but do not reset this harness.
+LOCATE COMP "btn[0]" SITE "B4";
+IOBUF PORT "btn[0]" IO_TYPE=LVCMOS33 PULLMODE=UP;
+LOCATE COMP "btn[1]" SITE "A5";
+IOBUF PORT "btn[1]" IO_TYPE=LVCMOS33 PULLMODE=UP;
+LOCATE COMP "btn[2]" SITE "B5";
+IOBUF PORT "btn[2]" IO_TYPE=LVCMOS33 PULLMODE=UP;
+LOCATE COMP "btn[3]" SITE "A6";
+IOBUF PORT "btn[3]" IO_TYPE=LVCMOS33 PULLMODE=UP;
+LOCATE COMP "btn[4]" SITE "B6";
+IOBUF PORT "btn[4]" IO_TYPE=LVCMOS33 PULLMODE=UP;
+LOCATE COMP "btn_grey_n" SITE "D12";
+IOBUF PORT "btn_grey_n" IO_TYPE=LVCMOS33 PULLMODE=UP;
+LOCATE COMP "btn_rst_n" SITE "C12";
+IOBUF PORT "btn_rst_n" IO_TYPE=LVCMOS33 PULLMODE=UP;
+
+# RP2350 interconnects. Hardware SPI1 uses GP10/11/8 and GPIO CS on GP9.
+# Production SPI is a separate clock domain; bring-up is limited to 1 MHz.
+FREQUENCY PORT "host_sck" 1.0 MHz;
+# GP8 -> A15 (MISO), GP9 -> B15 (CS_n), GP10 -> B16 (SCLK),
+# GP11 -> C15 (MOSI), GP12 -> C16 (reset), GP13/14/15 -> D16/E15/E16.
+LOCATE COMP "host_sck" SITE "B16";
+LOCATE COMP "host_mosi" SITE "C15";
+LOCATE COMP "host_miso" SITE "A15";
+LOCATE COMP "host_cs_n" SITE "B15";
+LOCATE COMP "host_rst_n" SITE "C16";
+IOBUF PORT "host_sck" IO_TYPE=LVCMOS33 PULLMODE=DOWN;
+IOBUF PORT "host_mosi" IO_TYPE=LVCMOS33 PULLMODE=DOWN;
+IOBUF PORT "host_miso" IO_TYPE=LVCMOS33;
+IOBUF PORT "host_cs_n" IO_TYPE=LVCMOS33 PULLMODE=UP;
+IOBUF PORT "host_rst_n" IO_TYPE=LVCMOS33 PULLMODE=DOWN;
+LOCATE COMP "host_aux[0]" SITE "D16"; # RP2350 GP13
+IOBUF PORT "host_aux[0]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "host_aux[1]" SITE "E15"; # RP2350 GP14
+IOBUF PORT "host_aux[1]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "host_aux[2]" SITE "E16"; # RP2350 GP15
+IOBUF PORT "host_aux[2]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+
+# LEDs directly mirror the chip's uo_out[7:0].
+LOCATE COMP "led[0]" SITE "C3";
+IOBUF PORT "led[0]" IO_TYPE=LVCMOS33;
+LOCATE COMP "led[1]" SITE "D3";
+IOBUF PORT "led[1]" IO_TYPE=LVCMOS33;
+LOCATE COMP "led[2]" SITE "C4";
+IOBUF PORT "led[2]" IO_TYPE=LVCMOS33;
+LOCATE COMP "led[3]" SITE "D4";
+IOBUF PORT "led[3]" IO_TYPE=LVCMOS33;
+LOCATE COMP "led[4]" SITE "C5";
+IOBUF PORT "led[4]" IO_TYPE=LVCMOS33;
+LOCATE COMP "led[5]" SITE "D5";
+IOBUF PORT "led[5]" IO_TYPE=LVCMOS33;
+LOCATE COMP "led[6]" SITE "C6";
+IOBUF PORT "led[6]" IO_TYPE=LVCMOS33;
+LOCATE COMP "led[7]" SITE "D6";
+IOBUF PORT "led[7]" IO_TYPE=LVCMOS33;
+
+# J1: chip uio[7:0]. J2: exposed but released/high-Z.
+# Both connectors use KiCad pad numbers, NOT standard PMOD numbering:
+# 1/2=supply, 3/4=GND; signal pads 5,7,9,11,6,8,10,12 map to bits 0..7.
+LOCATE COMP "pmod_j1[0]" SITE "A10"; # J1 pad 5
+IOBUF PORT "pmod_j1[0]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j1[1]" SITE "A9";  # J1 pad 7
+IOBUF PORT "pmod_j1[1]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j1[2]" SITE "A8";  # J1 pad 9
+IOBUF PORT "pmod_j1[2]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j1[3]" SITE "A3";  # J1 pad 11
+IOBUF PORT "pmod_j1[3]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j1[4]" SITE "B10"; # J1 pad 6
+IOBUF PORT "pmod_j1[4]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j1[5]" SITE "B9";  # J1 pad 8
+IOBUF PORT "pmod_j1[5]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j1[6]" SITE "B8";  # J1 pad 10
+IOBUF PORT "pmod_j1[6]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j1[7]" SITE "A4";  # J1 pad 12
+IOBUF PORT "pmod_j1[7]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+
+LOCATE COMP "pmod_j2[0]" SITE "A14"; # J2 pad 5
+IOBUF PORT "pmod_j2[0]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j2[1]" SITE "A13"; # J2 pad 7
+IOBUF PORT "pmod_j2[1]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j2[2]" SITE "A12"; # J2 pad 9
+IOBUF PORT "pmod_j2[2]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j2[3]" SITE "A11"; # J2 pad 11
+IOBUF PORT "pmod_j2[3]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j2[4]" SITE "B14"; # J2 pad 6
+IOBUF PORT "pmod_j2[4]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j2[5]" SITE "B13"; # J2 pad 8
+IOBUF PORT "pmod_j2[5]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j2[6]" SITE "B12"; # J2 pad 10
+IOBUF PORT "pmod_j2[6]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "pmod_j2[7]" SITE "B11"; # J2 pad 12
+IOBUF PORT "pmod_j2[7]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+
+# GC9A01 display (SPI, despite historical scl/sda names). Shared RP2350
+# connections are released, not driven to constants, while unused by FPGA.
+LOCATE COMP "oled_scl" SITE "C14"; # Clock
+IOBUF PORT "oled_scl" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "oled_sda" SITE "C13"; # MOSI
+IOBUF PORT "oled_sda" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "oled_dc" SITE "E14";  # Command/data
+IOBUF PORT "oled_dc" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "oled_cs" SITE "D14";  # Active-low select
+IOBUF PORT "oled_cs" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "oled_rst" SITE "D13"; # Active-low reset
+IOBUF PORT "oled_rst" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "buzzer" SITE "F16";
+IOBUF PORT "buzzer" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+
+# FPGA's W25Q configuration flash (not the RP2350's separate flash).
+# CS is held high. DQ are released with pull-ups on WP#/HOLD# (DQ2/3).
+LOCATE COMP "flash_cs_n" SITE "N8";
+IOBUF PORT "flash_cs_n" IO_TYPE=LVCMOS33 PULLMODE=UP;
+LOCATE COMP "flash_dq[0]" SITE "T8"; # MOSI / board sdo
+IOBUF PORT "flash_dq[0]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "flash_dq[1]" SITE "T7"; # MISO / board sdi
+IOBUF PORT "flash_dq[1]" IO_TYPE=LVCMOS33 PULLMODE=NONE;
+LOCATE COMP "flash_dq[2]" SITE "M7"; # board sd_io2 / WP#
+IOBUF PORT "flash_dq[2]" IO_TYPE=LVCMOS33 PULLMODE=UP;
+LOCATE COMP "flash_dq[3]" SITE "N7"; # board sd_io3 / HOLD#
+IOBUF PORT "flash_dq[3]" IO_TYPE=LVCMOS33 PULLMODE=UP;

@@ -1,0 +1,4 @@
+build/
+__pycache__/
+sim/results.xml
+sim/sim_build/

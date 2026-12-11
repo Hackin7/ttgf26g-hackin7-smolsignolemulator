@@ -1,0 +1,17 @@
+../src/project.v
+../src/host_interface/spi_slave.sv
+../src/host_interface/spi_interface.sv
+../src/host_interface/sync_fifo.sv
+../src/core/imem.sv
+../src/core/core_fetch.sv
+../src/core/core_decode.sv
+../src/core/core_opnd.sv
+../src/core/core_wb.sv
+../src/core/core_regfile.sv
+../src/core/core_alu.sv
+../src/core/core_flags.sv
+../src/core/core_fw.sv
+../src/core/core_fifos.sv
+../src/core/core_status.sv
+../src/core/core.sv
+../src/lane/lane.sv
