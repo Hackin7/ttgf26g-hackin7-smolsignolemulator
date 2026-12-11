@@ -6,7 +6,23 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v
+PROJECT_SOURCES = project.v \
+  host_interface/spi_slave.sv \
+  host_interface/spi_interface.sv \
+  host_interface/sync_fifo.sv \
+  core/imem.sv \
+  core/core_fetch.sv \
+  core/core_decode.sv \
+  core/core_opnd.sv \
+  core/core_wb.sv \
+  core/core_regfile.sv \
+  core/core_alu.sv \
+  core/core_flags.sv \
+  core/core_fw.sv \
+  core/core_fifos.sv \
+  core/core_status.sv \
+  core/core.sv \
+  lane/lane.sv
 
 ifneq ($(GATES),yes)
 
@@ -33,6 +49,9 @@ endif
 
 # Allow sharing configuration between design and testbench via `include`:
 COMPILE_ARGS 		+= -I$(SRC_DIR)
+ifeq ($(SIM),icarus)
+COMPILE_ARGS		+= -g2012
+endif
 
 # Include the testbench sources:
 VERILOG_SOURCES += $(PWD)/tb.v

@@ -18,14 +18,30 @@ project:
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "project.v"
+    - "host_interface/spi_slave.sv"
+    - "host_interface/spi_interface.sv"
+    - "host_interface/sync_fifo.sv"
+    - "core/imem.sv"
+    - "core/core_fetch.sv"
+    - "core/core_decode.sv"
+    - "core/core_opnd.sv"
+    - "core/core_wb.sv"
+    - "core/core_regfile.sv"
+    - "core/core_alu.sv"
+    - "core/core_flags.sv"
+    - "core/core_fw.sv"
+    - "core/core_fifos.sv"
+    - "core/core_status.sv"
+    - "core/core.sv"
+    - "lane/lane.sv"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: ""
-  ui[1]: ""
-  ui[2]: ""
+  ui[0]: "SPI SCLK"
+  ui[1]: "SPI CS_N"
+  ui[2]: "SPI MOSI"
   ui[3]: ""
   ui[4]: ""
   ui[5]: ""
@@ -33,20 +49,20 @@ pinout:
   ui[7]: ""
 
   # Outputs
-  uo[0]: ""
-  uo[1]: ""
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "SPI MISO"
+  uo[1]: "CORE_RUN"
+  uo[2]: "LANE0_IDLE"
+  uo[3]: "LANE0_ERR"
+  uo[4]: "CORE_PC0"
+  uo[5]: "CORE_PC1"
+  uo[6]: "CORE_PC2"
+  uo[7]: "CORE_PC3"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
+  uio[0]: "LANE0_PIN0"
+  uio[1]: "LANE0_PIN1"
+  uio[2]: "LANE0_PIN2"
+  uio[3]: "LANE0_PIN3"
   uio[4]: ""
   uio[5]: ""
   uio[6]: ""
