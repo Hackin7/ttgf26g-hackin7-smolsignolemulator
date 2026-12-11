@@ -15,6 +15,21 @@
   "//": "Users have reported that values up to 80 worked well for them.",
   "PL_TARGET_DENSITY_PCT": 85,
   "SYNTH_STRATEGY": "AREA 3",
+  "RT_MAX_LAYER": "Metal3",
+  "MACROS": {
+    "gds_art": {
+      "gds": ["dir::../macros/gds_art/gds/gds_art.gds"],
+      "lef": ["dir::../macros/gds_art/lef/gds_art.lef"],
+      "nl": ["dir::../macros/gds_art/verilog/gds_art.v"],
+      "instances": {
+        "u_gds_art": {
+          "location": [3.32, 3.68],
+          "orientation": "N"
+        }
+      }
+    }
+  },
+  "LVS_IGNORE_CELLS": ["gds_art"],
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
