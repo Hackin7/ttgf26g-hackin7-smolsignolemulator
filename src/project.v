@@ -20,9 +20,9 @@ module tt_um_hackin7_smolsignolemulator (
     input  wire       rst_n     // reset_n - low to reset
 );
 
-  // Config 5b sizing for GF180 1x2 (14x16 DFF IMEM + 3 GP + 0.72 um Metal4 GDS art):
+  // Config 5b sizing for GF180 1x2 (14x16 latch IMEM + 3 GP + 0.72 um Metal4 GDS art):
   // - clk-domain spi_slave (shared 16-bit shift reg, no CDC FIFOs)
-  // - 14x16 combinational-read DFF IMEM
+  // - 14x16 latch-based IMEM (gf180mcu_fd_sc_mcu7t5v0__latq_1)
   // - 3x16 regfile (NUM_GP = 3: r0..r2), 4-bit core PC
   // - 1x16 host FIFOs (HOST_FIFO_ADDR_W = 0)
   // - 1x16 lane cmd FIFO + 1x4 lane resp FIFO (LANE_FIFO_ADDR_W = 0) + 8-bit divider
