@@ -14,8 +14,8 @@
 
 module core #(
     parameter bit CORE_ID     = 1'b0,
-    parameter int IMEM_ADDR_W = 4,
-    parameter int IMEM_DEPTH  = 13,
+    parameter int IMEM_ADDR_W = 5,
+    parameter int IMEM_DEPTH  = 32,
     parameter int NUM_GP      = 3
 ) (
     input  logic                   clk,

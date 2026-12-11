@@ -20,14 +20,14 @@ module tt_um_hackin7_smolsignolemulator (
     input  wire       rst_n     // reset_n - low to reset
 );
 
-  // Config 5 sizing for GF180 1x2 (UART TX capable):
+  // Config 6 sizing for GF180 1x2 (32x16 latch-based IMEM):
   // - clk-domain spi_slave (shared 16-bit shift reg, no CDC FIFOs)
-  // - 13x16 combinational-read IMEM -> fits 13-insn 8N1 UART TX program
-  // - 3x16 regfile (NUM_GP = 3: r0..r2), 4-bit core PC
+  // - 32x16 latch-based IMEM (IMEM_ADDR_W = 5)
+  // - 3x16 regfile (NUM_GP = 3: r0..r2), 5-bit core PC
   // - 1x16 host FIFOs (HOST_FIFO_ADDR_W = 0)
   // - 1x16 lane cmd FIFO + 1x4 lane resp FIFO (LANE_FIFO_ADDR_W = 0) + 8-bit divider
-  localparam IMEM_ADDR_W      = 4;
-  localparam IMEM_DEPTH       = 13;
+  localparam IMEM_ADDR_W      = 5;
+  localparam IMEM_DEPTH       = 32;
   localparam NUM_GP           = 3;
   localparam HOST_FIFO_ADDR_W = 0;
   localparam LANE_FIFO_ADDR_W = 0;
@@ -89,7 +89,7 @@ module tt_um_hackin7_smolsignolemulator (
 
   spi_interface #(
       .IMEM_ADDR_W(IMEM_ADDR_W),
-      .BURST_CNT_W(5),
+      .BURST_CNT_W(6),
       .DIV_W      (DIV_W)
   ) u_spi_if (
       .clk             (clk),
