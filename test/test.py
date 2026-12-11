@@ -110,7 +110,12 @@ async def test_spi_minicore_lane_and_uart_tx(dut):
     dut._log.info(f"Echo rx: {[hex(x) for x in rx]}")
     assert rx[2] == 0x0000 and rx[3] == 0xA55A, f"Bad echo: {[hex(x) for x in rx]}"
 
-    # 3. Write 4-word ALU program to IMEM and read back
+    # 3. Full 14-word IMEM write/readback (addresses 0..13), then load ALU prog
+    mem_pat = [(0xA500 | i) for i in range(14)]
+    await spi_xfer(dut, [0x0011, 0x0000, len(mem_pat)] + mem_pat)
+    rx = await spi_xfer(dut, [0x0010, 0x0000, len(mem_pat)] + [0x0000] * (len(mem_pat) + 1))
+    assert rx[4 : 4 + len(mem_pat)] == mem_pat, f"14-word IMEM mismatch: {[hex(x) for x in rx[4:4+len(mem_pat)]]}"
+
     prog = [0xC108, 0x2105, 0xD018, 0xA000]
     await spi_xfer(dut, [0x0011, 0x0000, len(prog)] + prog)
     rx = await spi_xfer(dut, [0x0010, 0x0000, len(prog)] + [0x0000] * (len(prog) + 1))
